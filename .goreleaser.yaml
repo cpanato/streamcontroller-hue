@@ -41,6 +41,18 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# Keyless signatures of the archives and the checksums, made with the identity of
+# the release workflow.
+signs:
+  - cmd: cosign
+    artifacts: all
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+
 changelog:
   use: github-native
 

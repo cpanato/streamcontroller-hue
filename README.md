@@ -43,8 +43,19 @@ You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.Str
 3. Quit StreamController from its tray icon and open it again. Closing the window
    is not enough, because the app keeps running in the background.
 
-To check where an archive came from, run
-`gh attestation verify ARCHIVE --repo cpanato/streamcontroller-hue`.
+To check that an archive was built by this repository, download its
+`.sigstore.json` file too and use [cosign](https://docs.sigstore.dev/cosign/):
+
+```sh
+version=0.1.0
+archive=streamcontroller-hue_${version}_linux_amd64.tar.gz
+cosign verify-blob "$archive" --bundle "$archive.sigstore.json" \
+  --certificate-identity "https://github.com/cpanato/streamcontroller-hue/.github/workflows/release.yaml@refs/tags/v$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`gh attestation verify ARCHIVE --repo cpanato/streamcontroller-hue` checks the
+build provenance.
 
 ### Pair the Bridge
 
