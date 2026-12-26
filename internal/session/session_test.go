@@ -302,7 +302,7 @@ func TestTargets(t *testing.T) {
 	want := []Target{
 		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Brightness: 50, Reachable: true},
 		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Brightness: 50, Reachable: true},
-		{Type: hue.TypeLight, ID: huetest.ShelfLight, Name: "Lamp", Area: "Bedroom", Reachable: true},
+		{Type: hue.TypeLight, ID: huetest.ShelfLight, Name: "Lamp", Area: "Bedroom", Kind: hue.ArchetypePlug, Reachable: true},
 		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Brightness: 50, Reachable: true},
 		{Type: hue.TypeScene, ID: huetest.OfficeScene, Name: "Focus", Area: "Office", Kind: hue.TypeRoom, Reachable: true},
 	}

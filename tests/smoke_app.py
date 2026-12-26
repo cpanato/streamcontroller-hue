@@ -33,6 +33,7 @@ from plugins.io_github_cpanato_Hue.main import HuePlugin
 from src.backend.DeckManagement.InputIdentifier import Input
 
 DESK = "11111111-1111-4111-8111-111111111111"
+ICONS = {path.name for path in (ROOT / "assets").glob("*.png")}
 SHELF = "22222222-2222-4222-8222-222222222222"
 OFFICE = "eeeeeeee-1111-4111-8111-111111111111"
 SCENE = "dddddddd-1111-4111-8111-111111111111"
@@ -105,7 +106,12 @@ try:
         action = plugin.action_holders[f"io_github_cpanato_Hue::{suffix}"].init_and_get_action(
             deck_controller=deck, page=deck, state=0, input_ident=input_ident or Input.Key("0x0")
         )
-        action.set_media = lambda media_path, **_: drawn.append(os.path.basename(media_path))
+
+        def set_media(media_path, **_):
+            assert os.path.basename(media_path) in ICONS, media_path
+            drawn.append(os.path.basename(media_path))
+
+        action.set_media = set_media
         action.show_error = lambda **_: errors.append(True)
         deck.actions.append(action)
         return deck, action, drawn, errors
@@ -138,10 +144,11 @@ try:
     assert writes()[-1] == f"{DESK}=true@40"
     row.set_selected(action._row_ids.index(SHELF))
     assert row.get_subtitle() == plugin.locale_manager.get("light.not_dimmable")
+    wait("plug icon", lambda: drawn[-1].startswith("plug-"))
     row.set_selected(action._row_ids.index(OFFICE))
     operation.set_selected(2)
     action.on_key_down()
-    wait("room off", lambda: writes()[-1] == f"{OFFICE}=false" and drawn[-1] == "light-off.png")
+    wait("room off", lambda: writes()[-1] == f"{OFFICE}=false" and drawn[-1] == "group-off.png")
     expected = {"schema": 1, "operation": "off", "type": "grouped_light", "target": OFFICE, "brightness": 40}
     assert deck.settings == expected, deck.settings
 

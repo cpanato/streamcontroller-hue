@@ -29,7 +29,7 @@ type Target struct {
 	Name string `json:"name"`
 	// Area is the room of a light, or the room or zone of a scene.
 	Area string `json:"area,omitempty"`
-	// Kind tells whether a grouped light, or the area of a scene, is a room or a
+	// Kind is "plug" for a smart plug. It tells whether a grouped light, or the area of a scene, is a room or a
 	// zone, which may share a name.
 	Kind     string `json:"kind,omitempty"`
 	On       bool   `json:"on"`
@@ -264,6 +264,9 @@ func Targets(resources []hue.Resource) []Target {
 			continue
 		}
 		target := Target{Type: r.Type, ID: r.ID, Name: name(r), On: r.On.On, Dimmable: r.Dimming != nil, Brightness: brightness(r), Reachable: true}
+		if r.Metadata != nil && r.Metadata.Archetype == hue.ArchetypePlug {
+			target.Kind = hue.ArchetypePlug
+		}
 		if r.Owner != nil {
 			target.Area = rooms[r.Owner.ID]
 			_, down := unreachable[r.Owner.ID]
