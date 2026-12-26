@@ -1,0 +1,20 @@
+{
+    "version": "0.1.0",
+    "thumbnail": "store/Thumbnail.png",
+    "id": "io_github_cpanato_Hue",
+    "name": "Philips Hue",
+    "github": "https://github.com/cpanato/streamcontroller-hue",
+    "descriptions": {
+        "en_US": "Control Philips Hue lights over the local network.",
+        "pt_BR": "Controla luzes Philips Hue pela rede local."
+    },
+    "short-descriptions": {
+        "en_US": "Control Philips Hue lights",
+        "pt_BR": "Controla luzes Philips Hue"
+    },
+    "tags": ["Smart Home"],
+    "minimum-app-version": "1.5.0",
+    "app-version": "1.5.0-beta",
+    "description": "Control Philips Hue lights over the local network.",
+    "short-description": "Control Philips Hue lights"
+}

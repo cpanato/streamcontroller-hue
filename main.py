@@ -1,0 +1,97 @@
+"""Philips Hue plugin for StreamController. The Hue logic lives in hue-deckd."""
+
+import atexit
+import os
+import threading
+
+from gi.repository import GLib
+from src.backend.DeckManagement.InputIdentifier import Input
+from src.backend.PluginManager.ActionHolder import ActionHolder
+from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
+from src.backend.PluginManager.PluginBase import PluginBase
+
+# Relative imports keep these modules apart from those of other plugins.
+from .huedeck.bridge_settings import BridgeSettings
+from .huedeck.credentials import KeyStore
+from .huedeck.daemon import Daemon
+from .huedeck.hub import DISCONNECTED, Hub
+from .huedeck.toggle_light import ToggleLight
+
+
+class HuePlugin(PluginBase):
+    def __init__(self):
+        super().__init__()
+        self.has_plugin_settings = True
+        self.locale_manager.set_fallback_language("en_US")
+
+        self.hub = Hub()
+        self.keys = KeyStore(os.path.join(os.path.dirname(self.settings_path), "bridge.key"))
+        self.daemon = Daemon(
+            [os.path.join(self.PATH, "bin", "hue-deckd"), "serve"],
+            on_start=self._configure,
+            on_state=lambda state: GLib.idle_add(self.hub.publish, state),
+            on_stop=lambda: GLib.idle_add(self.hub.disconnect, "daemon"),
+        )
+
+        self.add_action_holder(
+            ActionHolder(
+                plugin_base=self,
+                action_base=ToggleLight,
+                action_id_suffix="ToggleLight",
+                action_name=self.locale_manager.get("toggle.name"),
+                action_support={
+                    Input.Key: ActionInputSupport.SUPPORTED,
+                    Input.Dial: ActionInputSupport.UNTESTED,
+                    Input.Touchscreen: ActionInputSupport.UNSUPPORTED,
+                },
+            )
+        )
+        self.register(plugin_name=self.locale_manager.get("plugin.name"))
+        if self.registered:
+            atexit.register(self.daemon.stop)
+            self.daemon.start()
+
+    def get_settings_area(self):
+        return BridgeSettings(self)
+
+    def on_uninstall(self) -> None:
+        self.daemon.stop()
+        super().on_uninstall()
+
+    def bridge(self) -> dict | None:
+        """Address and pin of the paired Bridge. The key is stored elsewhere."""
+        return self.get_settings().get("bridge")
+
+    def save_bridge(self, credentials: dict) -> None:
+        previous = self.bridge()
+        bridge = {"address": credentials["address"], "pin": credentials["pin"]}
+        self._save_setting(bridge)
+
+        def store():
+            if previous is not None and previous["pin"] != bridge["pin"]:
+                self.keys.delete(previous["pin"])
+            self.keys.save(bridge["pin"], credentials["key"])
+            self.daemon.call("configure", bridge=credentials)
+
+        threading.Thread(target=store, name="hue-save-key", daemon=True).start()
+
+    def forget_bridge(self) -> None:
+        bridge = self.bridge()
+        self._save_setting(None)
+        self.daemon.call("configure", bridge=None)
+        self.hub.publish(dict(DISCONNECTED))
+        if bridge is not None:
+            threading.Thread(target=self.keys.delete, args=(bridge["pin"],), daemon=True).start()
+
+    def _save_setting(self, bridge: dict | None) -> None:
+        settings = self.get_settings()
+        settings["bridge"] = bridge
+        settings["first-setup"] = False
+        self.first_setup = False
+        self.set_settings(settings)
+
+    def _configure(self) -> None:
+        """Runs on the daemon thread every time the process starts."""
+        bridge = self.bridge()
+        key = self.keys.load(bridge["pin"]) if bridge else None
+        self.daemon.call("configure", bridge={**bridge, "key": key} if key else None)

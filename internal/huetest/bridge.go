@@ -1,0 +1,313 @@
+package huetest
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Synthetic identifiers served by the Bridge.
+const (
+	Key       = "synthetic-key"
+	DeskLight = "11111111-1111-4111-8111-111111111111"
+	// ShelfLight has the same name as DeskLight, in another room.
+	ShelfLight = "22222222-2222-4222-8222-222222222222"
+
+	deskDevice   = "aaaaaaaa-1111-4111-8111-111111111111"
+	shelfDevice  = "aaaaaaaa-2222-4222-8222-222222222222"
+	connectivity = "bbbbbbbb-1111-4111-8111-111111111111"
+)
+
+type object = map[string]any
+
+// Bridge is a simulated Hue Bridge served over TLS on the loopback interface.
+type Bridge struct {
+	server *httptest.Server
+
+	mu          sync.Mutex
+	resources   []object
+	linkPressed bool
+	fail        map[string][]int
+	delay       time.Duration
+	writes      []string
+	streams     map[chan string]struct{}
+	keys        []string
+}
+
+// New starts a Bridge. Call Close when done.
+func New() *Bridge {
+	b := &Bridge{
+		fail:    make(map[string][]int),
+		streams: make(map[chan string]struct{}),
+		resources: []object{
+			light(DeskLight, "Lamp", deskDevice),
+			light(ShelfLight, "Lamp", shelfDevice),
+			{"id": connectivity, "type": "zigbee_connectivity", "owner": ref(deskDevice, "device"), "status": "connected"},
+			{"id": "cccccccc-1111-4111-8111-111111111111", "type": "room", "metadata": object{"name": "Office"}, "children": []object{ref(deskDevice, "device")}},
+			{"id": "cccccccc-2222-4222-8222-222222222222", "type": "room", "metadata": object{"name": "Bedroom"}, "children": []object{ref(shelfDevice, "device")}},
+			// A type whose status is an object, as real scenes have.
+			{"id": "dddddddd-1111-4111-8111-111111111111", "type": "scene", "status": object{"active": "inactive"}},
+		},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/config", b.config)
+	mux.HandleFunc("POST /api", b.pair)
+	mux.HandleFunc("GET /clip/v2/resource", b.authorized(b.list))
+	mux.HandleFunc("GET /clip/v2/resource/{type}/{id}", b.authorized(b.get))
+	mux.HandleFunc("PUT /clip/v2/resource/{type}/{id}", b.authorized(b.put))
+	mux.HandleFunc("GET /eventstream/clip/v2", b.authorized(b.events))
+	b.server = httptest.NewUnstartedServer(mux)
+	b.server.StartTLS()
+	return b
+}
+
+func light(id, name, device string) object {
+	return object{"id": id, "type": "light", "metadata": object{"name": name}, "owner": ref(device, "device"), "on": object{"on": false}, "dimming": object{"brightness": 50.0}}
+}
+
+func ref(id, rtype string) object { return object{"rid": id, "rtype": rtype} }
+
+// Close stops the Bridge.
+func (b *Bridge) Close() {
+	b.DropStreams()
+	b.server.CloseClientConnections()
+	b.server.Close()
+}
+
+// Address returns the host and port.
+func (b *Bridge) Address() string { return b.server.Listener.Addr().String() }
+
+// Pin returns the hex SHA-256 of the certificate.
+func (b *Bridge) Pin() string {
+	sum := sha256.Sum256(b.server.Certificate().Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// PressLink simulates the physical button.
+func (b *Bridge) PressLink() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.linkPressed = true
+}
+
+// FailNext answers the next request using method with each status in turn.
+func (b *Bridge) FailNext(method string, statuses ...int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fail[method] = append(b.fail[method], statuses...)
+}
+
+// DelayWrites applies writes immediately but holds their answers for d.
+func (b *Bridge) DelayWrites(d time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.delay = d
+}
+
+// Writes returns the accepted writes as "id=state".
+func (b *Bridge) Writes() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.writes)
+}
+
+// Keys returns the application keys received, in order.
+func (b *Bridge) Keys() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.keys)
+}
+
+// Streams returns the number of open event streams.
+func (b *Bridge) Streams() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.streams)
+}
+
+// SetLight changes a light as another app would and emits a partial update.
+func (b *Bridge) SetLight(id string, on bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.setOn(id, on)
+}
+
+// SetReachable changes the connectivity of DeskLight.
+func (b *Bridge) SetReachable(reachable bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	status := "connectivity_issue"
+	if reachable {
+		status = "connected"
+	}
+	b.find("zigbee_connectivity", connectivity)["status"] = status
+	b.emit("update", object{"id": connectivity, "type": "zigbee_connectivity", "status": status})
+}
+
+// Remove deletes a light.
+func (b *Bridge) Remove(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.resources = slices.DeleteFunc(b.resources, func(r object) bool { return r["id"] == id })
+	b.emit("delete", object{"id": id, "type": "light"})
+}
+
+// DropStreams ends every open event stream.
+func (b *Bridge) DropStreams() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for stream := range b.streams {
+		close(stream)
+		delete(b.streams, stream)
+	}
+}
+
+// The helpers below require b.mu.
+
+func (b *Bridge) find(rtype, id string) object {
+	for _, r := range b.resources {
+		if r["id"] == id && r["type"] == rtype {
+			return r
+		}
+	}
+	return nil
+}
+
+func (b *Bridge) setOn(id string, on bool) {
+	if r := b.find("light", id); r != nil {
+		r["on"] = object{"on": on}
+		b.emit("update", object{"id": id, "type": "light", "on": object{"on": on}})
+	}
+}
+
+func (b *Bridge) emit(kind string, data ...object) {
+	payload, err := json.Marshal([]object{{"type": kind, "data": data}})
+	if err != nil {
+		panic(err)
+	}
+	for stream := range b.streams {
+		stream <- string(payload)
+	}
+}
+
+func (b *Bridge) config(w http.ResponseWriter, _ *http.Request) {
+	reply(w, http.StatusOK, object{"name": "Synthetic", "modelid": "BSB002", "bridgeid": "001788FFFE000000", "swversion": "1970000000"})
+}
+
+func (b *Bridge) pair(w http.ResponseWriter, _ *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.linkPressed {
+		reply(w, http.StatusOK, []object{{"error": object{"type": 101, "description": "link button not pressed"}}})
+		return
+	}
+	reply(w, http.StatusOK, []object{{"success": object{"username": Key}}})
+}
+
+func (b *Bridge) authorized(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("hue-application-key")
+		b.mu.Lock()
+		b.keys = append(b.keys, key)
+		status := http.StatusOK
+		if key != Key {
+			status = http.StatusForbidden
+		} else if queued := b.fail[r.Method]; len(queued) > 0 {
+			status, b.fail[r.Method] = queued[0], queued[1:]
+		}
+		b.mu.Unlock()
+		if status == http.StatusMultiStatus {
+			// Also stands for the HTTP 200 answers that carry errors.
+			reply(w, http.StatusOK, object{"errors": []object{{"description": "synthetic error"}}, "data": []object{}})
+			return
+		}
+		if status != http.StatusOK {
+			reply(w, status, object{"errors": []object{{"description": "synthetic failure"}}})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (b *Bridge) list(w http.ResponseWriter, _ *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	reply(w, http.StatusOK, object{"errors": []object{}, "data": b.resources})
+}
+
+func (b *Bridge) get(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	found := b.find(r.PathValue("type"), r.PathValue("id"))
+	if found == nil {
+		reply(w, http.StatusNotFound, object{"errors": []object{{"description": "Not Found"}}})
+		return
+	}
+	reply(w, http.StatusOK, object{"errors": []object{}, "data": []object{found}})
+}
+
+func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		On struct {
+			On bool `json:"on"`
+		} `json:"on"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		reply(w, http.StatusBadRequest, object{"errors": []object{{"description": "bad body"}}})
+		return
+	}
+	id := r.PathValue("id")
+	b.mu.Lock()
+	b.writes = append(b.writes, fmt.Sprintf("%s=%t", id, body.On.On))
+	b.setOn(id, body.On.On)
+	delay := b.delay
+	b.mu.Unlock()
+	select {
+	case <-time.After(delay):
+	case <-r.Context().Done():
+	}
+	reply(w, http.StatusOK, object{"errors": []object{}, "data": []object{ref(id, "light")}})
+}
+
+func (b *Bridge) events(w http.ResponseWriter, r *http.Request) {
+	stream := make(chan string, 64)
+	b.mu.Lock()
+	b.streams[stream] = struct{}{}
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.streams, stream)
+		b.mu.Unlock()
+	}()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	send := func(text string) {
+		_, _ = w.Write([]byte(text))
+		_ = http.NewResponseController(w).Flush()
+	}
+	send(": hi\n\n")
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case payload, ok := <-stream:
+			if !ok {
+				return
+			}
+			send("id: 1:0\ndata: " + strings.TrimSpace(payload) + "\n\n")
+		}
+	}
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

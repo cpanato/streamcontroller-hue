@@ -1,0 +1,148 @@
+"""Exercises the plugin with the real StreamController and GTK classes.
+
+Runs inside the Flatpak with a temporary data directory, a simulated Bridge and
+no deck. Use make smoke.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(sys.argv.pop()).resolve()
+os.chdir("/app/bin/StreamController")
+sys.path.insert(0, os.getcwd())
+data = tempfile.mkdtemp()
+os.makedirs(f"{data}/plugins")
+os.symlink(ROOT, f"{data}/plugins/io_github_cpanato_Hue")
+sys.path.insert(0, data)
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+import globals as gl
+from gi.repository import Adw, GLib
+
+gl.DATA_PATH, gl.PLUGIN_DIR = data, f"{data}/plugins"
+Adw.init()
+
+from plugins.io_github_cpanato_Hue.main import HuePlugin
+from src.backend.DeckManagement.InputIdentifier import Input
+
+DESK = "11111111-1111-4111-8111-111111111111"
+SHELF = "22222222-2222-4222-8222-222222222222"
+
+
+def wait(what, condition):
+    deadline = time.time() + 10
+    while not condition():
+        while GLib.MainContext.default().iteration(False):
+            pass
+        time.sleep(0.01)
+        assert time.time() < deadline, f"timed out: {what}"
+    print("ok:", what)
+
+
+class Deck:
+    """Stands for the DeckController and its Page."""
+
+    class screen_saver:
+        showing = False
+
+    def __init__(self):
+        self.actions, self.settings = [], {}
+        self.deck_controller = self
+
+    def get_page_for_input(self, _):
+        return self
+
+    def get_all_actions(self):
+        return self.actions
+
+    def get_action_settings(self, action_object):
+        return self.settings
+
+    def set_action_settings(self, action_object, settings):
+        self.settings = settings
+
+
+fake = subprocess.Popen([ROOT / "bin/fake-bridge"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+address, pin = fake.stdout.readline().split()
+
+
+def bridge(command):
+    fake.stdin.write(command + "\n")
+    fake.stdin.flush()
+
+
+plugin = HuePlugin()
+assert plugin.registered, "plugin was not registered"
+try:
+    settings = plugin.get_settings_area()
+    wait("daemon answers", lambda: plugin.daemon._process is not None)
+    settings._address.set_text(address)
+    settings._button.emit("clicked")
+    wait("bridge found", lambda: settings._found is not None)
+    settings._button.emit("clicked")
+    wait("pairing needs the button", lambda: settings._message == plugin.locale_manager.get("error.link_button"))
+    bridge("press")
+    settings._button.emit("clicked")
+    wait("connected", lambda: plugin.hub.state["connected"])
+    wait("key saved", lambda: plugin.keys.load(pin) == "synthetic-key")
+    print("key stored in:", "private file" if os.path.exists(plugin.keys._path) else "keyring")
+    exposed = [p for p in Path(data, "settings").rglob("*.json") if "synthetic-key" in p.read_text()]
+    assert not exposed, exposed
+
+    deck, drawn, errors = Deck(), [], []
+    action = plugin.action_holders["io_github_cpanato_Hue::ToggleLight"].init_and_get_action(
+        deck_controller=deck, page=deck, state=0, input_ident=Input.Key("0x0")
+    )
+    action.set_media = lambda media_path, **_: drawn.append(os.path.basename(media_path))
+    action.show_error = lambda **_: errors.append(True)
+    deck.actions.append(action)
+    action.on_ready_called = True
+    action.on_ready()
+    action.on_update()
+    wait("unconfigured key", lambda: drawn[-1:] == ["light-unavailable.png"])
+
+    row = action.get_config_rows()[0]
+    assert deck.settings == {}, "opening the settings changed them"
+    row.set_selected(action._row_ids.index(DESK))
+    assert deck.settings == {"schema": 1, "operation": "toggle", "type": "light", "target": DESK}
+    wait("light off", lambda: drawn[-1] == "light-off.png")
+    action.event_callback(Input.Key.Events.DOWN)
+    wait("toggled on", lambda: drawn[-1] == "light-on.png")
+    bridge("off")
+    wait("external change", lambda: drawn[-1] == "light-off.png")
+    bridge("drop")
+    wait("unavailable while disconnected", lambda: drawn[-1] == "light-unavailable.png")
+    wait("reconnected", lambda: drawn[-1] == "light-off.png")
+
+    plugin.daemon._process.kill()
+    wait("unavailable after a crash", lambda: drawn[-1] == "light-unavailable.png")
+    wait("recovered with the saved key", lambda: drawn[-1] == "light-off.png")
+
+    bridge("remove")
+    wait("removed target", lambda: drawn[-1] == "light-unavailable.png" and row.get_subtitle())
+    assert deck.settings["target"] == DESK, "target was replaced"
+    assert not errors
+    action.on_key_down()
+    wait("error on the key", lambda: errors)
+
+    deck.actions = []
+    before = len(drawn)
+    bridge("drop")
+    wait("reconnected again", lambda: not plugin.hub.state["connected"])
+    wait("detached action dropped", lambda: plugin.hub.state["connected"] and not list(plugin.hub._actions))
+    assert len(drawn) == before
+
+    settings._on_forget(None)
+    wait("key deleted", lambda: plugin.keys.load(pin) is None)
+    print("PASS")
+finally:
+    plugin.keys.delete(pin)
+    plugin.daemon.stop()
+    fake.kill()
