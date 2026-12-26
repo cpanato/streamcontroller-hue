@@ -112,10 +112,9 @@ class HueAction(ActionBase):
         if shown == self._shown:
             return
         path = self.get_asset_path(f"{icon}.png")
-        if label is None:
-            self.set_media(media_path=path, size=0.8)
-        else:
-            self.set_media(media_path=path, size=0.65, valign=-1)
+        # The icons fill the key and leave room for a label at the bottom.
+        self.set_media(media_path=path, size=1.0)
+        if label is not None:
             self.set_bottom_label(label)
         self._shown = shown
 
@@ -203,7 +202,14 @@ class LightAction(HueAction):
         return f"{round(target['brightness'])}%"
 
     def icon(self) -> str:
-        return f"light-{target_status(self.plugin_base.hub.state, self.target())}"
+        target = self.target()
+        if self.config().get("type") == GROUP:
+            kind = "group"
+        elif target is not None and target.get("kind") == "plug":
+            kind = "plug"
+        else:
+            kind = "light"
+        return f"{kind}-{target_status(self.plugin_base.hub.state, target)}"
 
     def command(self, config: dict) -> dict:
         command = super().command(config)

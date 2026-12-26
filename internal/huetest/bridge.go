@@ -17,7 +17,7 @@ import (
 const (
 	Key       = "synthetic-key"
 	DeskLight = "11111111-1111-4111-8111-111111111111"
-	// ShelfLight has the same name as DeskLight, in another room, and no dimming.
+	// ShelfLight has the same name as DeskLight, in another room, and is a smart plug.
 	ShelfLight = "22222222-2222-4222-8222-222222222222"
 	// OfficeGroup and AllGroup are the grouped lights of a room and a zone.
 	OfficeGroup = "eeeeeeee-1111-4111-8111-111111111111"
@@ -50,6 +50,7 @@ type Bridge struct {
 func New() *Bridge {
 	shelf := light(ShelfLight, "Lamp", shelfDevice)
 	delete(shelf, "dimming")
+	shelf["metadata"] = object{"name": "Lamp", "archetype": "plug"}
 	b := &Bridge{
 		fail:    make(map[string][]int),
 		streams: make(map[chan string]struct{}),

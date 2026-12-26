@@ -29,8 +29,7 @@ lint-python:
 	$(PYTHON) ruff check .
 
 icons:
-	for i in assets/*.svg; do rsvg-convert -w 288 $$i -o $${i%.svg}.png; done
-	rsvg-convert -w 512 -b '#1f2430' assets/light-on.svg -o store/Thumbnail.png
+	python3 assets/icons.py
 
 install: build
 	ln -sfnT "$(CURDIR)" "$(PLUGINS)/$(ID)"

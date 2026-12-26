@@ -21,9 +21,13 @@ type Ref struct {
 	Type string `json:"rtype"`
 }
 
-// Metadata holds the user visible name.
+// ArchetypePlug is the archetype of smart plugs, which are listed as lights.
+const ArchetypePlug = "plug"
+
+// Metadata holds what the user chose in the Hue app.
 type Metadata struct {
-	Name string `json:"name"`
+	Name      string `json:"name"`
+	Archetype string `json:"archetype,omitempty"`
 }
 
 // On is the power state.
