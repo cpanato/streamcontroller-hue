@@ -1,24 +1,32 @@
 APP      := com.core447.StreamController
 ID       := io_github_cpanato_Hue
 PLUGINS  := $(HOME)/.var/app/$(APP)/data/plugins
-PYTHON   := uv run --no-project --python 3.13 --with pytest --with loguru python
+PYTHON   := uv run --no-project --python 3.13 --with-requirements tests/requirements.txt
 
-.PHONY: build test smoke lint icons install uninstall
+.PHONY: build test test-go test-python smoke lint lint-go lint-python icons install uninstall
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hue-deckd ./cmd/hue-deckd
 
-test: build
-	go test -race ./...
-	CGO_ENABLED=0 go build -o bin/fake-bridge ./internal/huetest/fake-bridge
-	$(PYTHON) -m pytest -q tests
+test: test-go test-python
 
-smoke: test
+test-go:
+	go test -race ./...
+
+test-python: build
+	CGO_ENABLED=0 go build -o bin/fake-bridge ./internal/huetest/fake-bridge
+	$(PYTHON) python -m pytest -q tests
+
+smoke: test-python
 	flatpak run --command=python3 $(APP) "$(CURDIR)/tests/smoke_app.py" "$(CURDIR)"
 
-lint:
+lint: lint-go lint-python
+
+lint-go:
 	golangci-lint run
-	uvx ruff check .
+
+lint-python:
+	$(PYTHON) ruff check .
 
 icons:
 	for i in assets/*.svg; do rsvg-convert -w 288 $$i -o $${i%.svg}.png; done

@@ -58,6 +58,6 @@ StreamController. They use `~/.config/hue-deck/bridge.json`, the same file as `h
 ## Development
 
 - `make test` runs the Go and Python tests against a simulated Bridge.
-- `make smoke` also runs the plugin with the real StreamController classes
+- `make smoke` runs the Python tests and then the plugin with the real StreamController classes
   inside the Flatpak, without a deck.
-- `make lint` runs golangci-lint and ruff.
+- `make lint` runs golangci-lint and ruff. CI runs the tests and the linters.
