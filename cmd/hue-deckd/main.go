@@ -168,8 +168,12 @@ func pair(ctx context.Context, address string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s, model %s, id %s, software %s\ncertificate SHA-256 %s\nPress the button on the Bridge, then Enter. Ctrl+D cancels. ",
-		info.Name, info.Model, info.BridgeID, info.Software, info.Pin)
+	issuer := "issued by Signify, the maker of Hue"
+	if !info.Verified {
+		issuer = "WARNING: not issued by Signify, check the address and the ID in the Hue app"
+	}
+	fmt.Printf("%s, model %s, id %s, software %s\ncertificate SHA-256 %s\n%s\nPress the button on the Bridge, then Enter. Ctrl+D cancels. ",
+		info.Name, info.Model, info.BridgeID, info.Software, info.Pin, issuer)
 	if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
 		return errors.New("canceled")
 	}

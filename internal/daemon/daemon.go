@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	protocolVersion = 3
+	protocolVersion = 4
 	maxLine         = 1 << 20
 )
 

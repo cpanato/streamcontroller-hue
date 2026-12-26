@@ -36,6 +36,9 @@ func TestPairing(t *testing.T) {
 	if info.Pin != b.Pin() || info.Model != "BSB002" {
 		t.Errorf("info: got = %+v, want pin %s", info, b.Pin())
 	}
+	if info.Verified {
+		t.Error("the certificate of the simulated Bridge must not be verified")
+	}
 
 	if _, err := hue.Pair(t.Context(), b.Address(), info.Pin); hue.KindOf(err) != hue.KindLinkButton {
 		t.Errorf("denied pairing: got = %v, want kind %q", err, hue.KindLinkButton)

@@ -89,6 +89,8 @@ try:
     settings._address.set_text(address)
     settings._button.emit("clicked")
     wait("bridge found", lambda: settings._found is not None)
+    unverified = plugin.locale_manager.get("bridge.found.unverified").format(**settings._found)
+    assert settings._message == unverified, settings._message
     settings._button.emit("clicked")
     wait("pairing needs the button", lambda: settings._message == plugin.locale_manager.get("error.link_button"))
     bridge("press")

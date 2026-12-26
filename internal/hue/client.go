@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +41,8 @@ type Info struct {
 	Model    string `json:"model"`
 	BridgeID string `json:"bridge_id"`
 	Software string `json:"software"`
+	// Verified reports whether Signify issued the certificate to BridgeID.
+	Verified bool `json:"verified"`
 }
 
 // Client talks to one paired Bridge.
@@ -59,15 +61,15 @@ func New(creds Credentials) (*Client, error) {
 	if len(creds.Pin) != sha256.Size*2 || creds.Key == "" {
 		return nil, Errorf(KindInvalid, "incomplete bridge credentials")
 	}
-	return newClient(host, creds.Key, func(got string) error {
-		if !strings.EqualFold(got, creds.Pin) {
+	return newClient(host, creds.Key, func(certs []*x509.Certificate) error {
+		if !strings.EqualFold(pinOf(certs[0]), creds.Pin) {
 			return Errorf(KindCertificate, "bridge certificate changed")
 		}
 		return nil
 	}), nil
 }
 
-func newClient(host, key string, verify func(pin string) error) *Client {
+func newClient(host, key string, verify func(certs []*x509.Certificate) error) *Client {
 	return &Client{
 		base: "https://" + host,
 		key:  key,
@@ -88,8 +90,7 @@ func newClient(host, key string, verify func(pin string) error) *Client {
 					// The certificate is authenticated by its pin in VerifyConnection.
 					InsecureSkipVerify: true,
 					VerifyConnection: func(state tls.ConnectionState) error {
-						sum := sha256.Sum256(state.PeerCertificates[0].Raw)
-						return verify(hex.EncodeToString(sum[:]))
+						return verify(state.PeerCertificates)
 					},
 				},
 			},
@@ -124,8 +125,10 @@ func Probe(ctx context.Context, address string) (Info, error) {
 		return Info{}, err
 	}
 	info := Info{Address: strings.TrimSpace(address)}
-	c := newClient(host, "", func(pin string) error {
-		info.Pin = pin
+	var chain []*x509.Certificate
+	c := newClient(host, "", func(certs []*x509.Certificate) error {
+		chain = certs
+		info.Pin = pinOf(certs[0])
 		return nil
 	})
 	defer c.Close()
@@ -144,6 +147,7 @@ func Probe(ctx context.Context, address string) (Info, error) {
 		return Info{}, Errorf(KindRejected, "%s does not answer like a Hue Bridge", info.Address)
 	}
 	info.Name, info.Model, info.BridgeID, info.Software = config.Name, config.Model, config.BridgeID, config.Software
+	info.Verified = verifyIssuer(chain, signifyRoots(), info.BridgeID) == nil
 	return info, nil
 }
 
