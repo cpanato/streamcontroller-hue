@@ -211,6 +211,9 @@ func (c *Client) Get(ctx context.Context, rtype, id string) (Resource, error) {
 type Change struct {
 	On      On       `json:"on"`
 	Dimming *Dimming `json:"dimming,omitempty"`
+	// Color and ColorTemperature exclude each other.
+	Color            *Color            `json:"color,omitempty"`
+	ColorTemperature *ColorTemperature `json:"color_temperature,omitempty"`
 }
 
 // Set writes an explicit state.
