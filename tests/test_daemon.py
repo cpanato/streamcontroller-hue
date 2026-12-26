@@ -60,7 +60,7 @@ class Client:
             return (
                 isinstance(event, dict)
                 and event["connected"]
-                and any(light["id"] == DESK and light["on"] == on for light in event["lights"])
+                and any(light["id"] == DESK and light["on"] == on for light in event["targets"])
             )
 
         return self.until(matches)
@@ -83,7 +83,7 @@ def connect(bridge, client):
 
 def test_toggle_and_external_change(bridge, client):
     connect(bridge, client)
-    assert client.daemon.call("toggle", type="light", id=DESK).result(5) == {"on": True}
+    client.daemon.call("run", operation="toggle", type="light", id=DESK).result(5)
     client.until_light(True)
     bridge.send("off")
     client.until_light(False)
@@ -112,6 +112,6 @@ def test_missing_binary_fails_fast(tmp_path):
     daemon.start()
     assert events.get(timeout=5) == "stop"
     with pytest.raises(HueError) as error:
-        daemon.call("toggle", type="light", id=DESK).result(1)
+        daemon.call("run", operation="toggle", type="light", id=DESK).result(1)
     assert error.value.kind == "daemon"
     daemon.stop()

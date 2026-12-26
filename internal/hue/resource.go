@@ -10,6 +10,8 @@ const (
 	TypeLight        = "light"
 	TypeGroupedLight = "grouped_light"
 	TypeRoom         = "room"
+	TypeZone         = "zone"
+	TypeScene        = "scene"
 	TypeConnectivity = "zigbee_connectivity"
 )
 
@@ -29,6 +31,23 @@ type On struct {
 	On bool `json:"on"`
 }
 
+// Dimming is the brightness as a percentage.
+type Dimming struct {
+	Brightness float64 `json:"brightness"`
+}
+
+// Status is a connectivity status. Scenes use the same field for an object,
+// which decodes as an empty Status.
+type Status string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (s *Status) UnmarshalJSON(data []byte) error {
+	if data[0] != '"' {
+		return nil
+	}
+	return json.Unmarshal(data, (*string)(s))
+}
+
 // Resource is the subset of an API v2 resource this module needs. Pointer and
 // zero-valued fields are absent, which matters for partial updates.
 type Resource struct {
@@ -37,9 +56,14 @@ type Resource struct {
 	Metadata *Metadata `json:"metadata,omitempty"`
 	Owner    *Ref      `json:"owner,omitempty"`
 	Children []Ref     `json:"children,omitempty"`
-	On       *On       `json:"on,omitempty"`
+	// Services holds the grouped light of a room or zone.
+	Services []Ref `json:"services,omitempty"`
+	// Group is the room or zone of a scene.
+	Group   *Ref     `json:"group,omitempty"`
+	On      *On      `json:"on,omitempty"`
+	Dimming *Dimming `json:"dimming,omitempty"`
 	// Status is the connectivity of a zigbee_connectivity resource.
-	Status string `json:"status,omitempty"`
+	Status Status `json:"status,omitempty"`
 }
 
 // Merge returns r with the fields present in update applied.
@@ -53,6 +77,15 @@ func (r Resource) Merge(update Resource) Resource {
 	if update.Children != nil {
 		r.Children = update.Children
 	}
+	if update.Services != nil {
+		r.Services = update.Services
+	}
+	if update.Group != nil {
+		r.Group = update.Group
+	}
+	if update.Dimming != nil {
+		r.Dimming = update.Dimming
+	}
 	if update.On != nil {
 		r.On = update.On
 	}
@@ -62,8 +95,8 @@ func (r Resource) Merge(update Resource) Resource {
 	return r
 }
 
-// decodeResources keeps only known types. Other types reuse field names with
-// different shapes (a scene has an object as status) and must not be decoded.
+// decodeResources keeps only known types. Other types may reuse field names with
+// different shapes and must not be decoded.
 func decodeResources(raw []json.RawMessage) ([]Resource, error) {
 	out := make([]Resource, 0, len(raw))
 	for _, item := range raw {
@@ -74,7 +107,7 @@ func decodeResources(raw []json.RawMessage) ([]Resource, error) {
 			return nil, fmt.Errorf("decoding resource type: %w", err)
 		}
 		switch head.Type {
-		case TypeLight, TypeGroupedLight, TypeRoom, TypeConnectivity:
+		case TypeLight, TypeGroupedLight, TypeRoom, TypeZone, TypeScene, TypeConnectivity:
 		default:
 			continue
 		}

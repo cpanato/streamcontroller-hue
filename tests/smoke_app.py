@@ -34,6 +34,8 @@ from src.backend.DeckManagement.InputIdentifier import Input
 
 DESK = "11111111-1111-4111-8111-111111111111"
 SHELF = "22222222-2222-4222-8222-222222222222"
+OFFICE = "eeeeeeee-1111-4111-8111-111111111111"
+SCENE = "dddddddd-1111-4111-8111-111111111111"
 
 
 def wait(what, condition):
@@ -96,19 +98,29 @@ try:
     exposed = [p for p in Path(data, "settings").rglob("*.json") if "synthetic-key" in p.read_text()]
     assert not exposed, exposed
 
-    deck, drawn, errors = Deck(), [], []
-    action = plugin.action_holders["io_github_cpanato_Hue::ToggleLight"].init_and_get_action(
-        deck_controller=deck, page=deck, state=0, input_ident=Input.Key("0x0")
-    )
-    action.set_media = lambda media_path, **_: drawn.append(os.path.basename(media_path))
-    action.show_error = lambda **_: errors.append(True)
-    deck.actions.append(action)
+    def add(suffix, settings=None):
+        """Adds a key on its own page and records what it shows."""
+        deck, drawn, errors = Deck(), [], []
+        deck.settings = settings or {}
+        action = plugin.action_holders[f"io_github_cpanato_Hue::{suffix}"].init_and_get_action(
+            deck_controller=deck, page=deck, state=0, input_ident=Input.Key("0x0")
+        )
+        action.set_media = lambda media_path, **_: drawn.append(os.path.basename(media_path))
+        action.show_error = lambda **_: errors.append(True)
+        deck.actions.append(action)
+        return deck, action, drawn, errors
+
+    def writes():
+        bridge("writes")
+        return fake.stdout.readline().split()
+
+    deck, action, drawn, errors = add("ToggleLight")
     action.on_ready_called = True
     action.on_ready()
     action.on_update()
     wait("unconfigured key", lambda: drawn[-1:] == ["light-unavailable.png"])
 
-    row = action.get_config_rows()[0]
+    row, operation, brightness = action.get_config_rows()
     assert deck.settings == {}, "opening the settings changed them"
     row.set_selected(action._row_ids.index(DESK))
     assert deck.settings == {"schema": 1, "operation": "toggle", "type": "light", "target": DESK}
@@ -117,6 +129,40 @@ try:
     wait("toggled on", lambda: drawn[-1] == "light-on.png")
     bridge("off")
     wait("external change", lambda: drawn[-1] == "light-off.png")
+    assert not brightness.get_visible()
+    operation.set_selected(3)
+    assert brightness.get_visible()
+    brightness.set_value(40)
+    action.on_key_down()
+    wait("fixed brightness", lambda: drawn[-1] == "light-on.png")
+    assert writes()[-1] == f"{DESK}=true@40"
+    row.set_selected(action._row_ids.index(SHELF))
+    assert row.get_subtitle() == plugin.locale_manager.get("light.not_dimmable")
+    row.set_selected(action._row_ids.index(OFFICE))
+    operation.set_selected(2)
+    action.on_key_down()
+    wait("room off", lambda: writes()[-1] == f"{OFFICE}=false" and drawn[-1] == "light-off.png")
+    expected = {"schema": 1, "operation": "off", "type": "grouped_light", "target": OFFICE, "brightness": 40}
+    assert deck.settings == expected, deck.settings
+
+    scene_deck, scene, scene_drawn, _ = add("Scene")
+    scene.on_ready_called = True
+    scene.on_ready()
+    scene_row = scene.get_config_rows()[0]
+    assert scene._row_ids == [None, SCENE], scene._row_labels
+    scene_row.set_selected(1)
+    assert scene_deck.settings == {"schema": 1, "operation": "recall", "type": "scene", "target": SCENE}
+    wait("scene ready", lambda: scene_drawn[-1:] == ["scene.png"])
+    scene.on_key_down()
+    wait("scene confirmed for a moment", lambda: scene_drawn[-2:] == ["scene-done.png", "scene.png"])
+    assert writes()[-1] == f"{SCENE}=active"
+    scene_deck.actions = []
+
+    row.set_selected(action._row_ids.index(DESK))
+    operation.set_selected(0)
+    bridge("off")
+    wait("back to the light", lambda: drawn[-1] == "light-off.png")
+
     bridge("drop")
     wait("unavailable while disconnected", lambda: drawn[-1] == "light-unavailable.png")
     wait("reconnected", lambda: drawn[-1] == "light-off.png")

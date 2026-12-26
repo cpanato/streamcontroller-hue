@@ -77,7 +77,7 @@ func TestErrorKinds(t *testing.T) {
 			b := newBridge(t)
 			c := newClient(t, hue.Credentials{Address: b.Address(), Pin: b.Pin(), Key: huetest.Key})
 			b.FailNext(http.MethodPut, tt.status)
-			if err := c.SetOn(t.Context(), hue.TypeLight, huetest.DeskLight, true); hue.KindOf(err) != tt.want {
+			if err := c.Set(t.Context(), hue.TypeLight, huetest.DeskLight, hue.Change{On: hue.On{On: true}}); hue.KindOf(err) != tt.want {
 				t.Errorf("kind: got = %v, want = %q", err, tt.want)
 			}
 		})
@@ -99,8 +99,8 @@ func TestResourcesIgnoresUnknownTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resources: %v", err)
 	}
-	if slices.ContainsFunc(resources, func(r hue.Resource) bool { return r.Type == "scene" }) {
-		t.Error("scene was decoded")
+	if slices.ContainsFunc(resources, func(r hue.Resource) bool { return r.Type == "motion" }) {
+		t.Error("motion sensor was decoded")
 	}
 }
 

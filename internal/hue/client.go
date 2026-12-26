@@ -203,9 +203,21 @@ func (c *Client) Get(ctx context.Context, rtype, id string) (Resource, error) {
 	return resources[0], nil
 }
 
-// SetOn writes an explicit power state.
-func (c *Client) SetOn(ctx context.Context, rtype, id string, on bool) error {
-	_, err := c.resource(ctx, http.MethodPut, resourcePath(rtype, id), map[string]On{"on": {On: on}})
+// Change is an explicit state to write to a light or grouped light.
+type Change struct {
+	On      On       `json:"on"`
+	Dimming *Dimming `json:"dimming,omitempty"`
+}
+
+// Set writes an explicit state.
+func (c *Client) Set(ctx context.Context, rtype, id string, change Change) error {
+	_, err := c.resource(ctx, http.MethodPut, resourcePath(rtype, id), change)
+	return err
+}
+
+// Recall activates a scene.
+func (c *Client) Recall(ctx context.Context, id string) error {
+	_, err := c.resource(ctx, http.MethodPut, resourcePath(TypeScene, id), map[string]map[string]string{"recall": {"action": "active"}})
 	return err
 }
 

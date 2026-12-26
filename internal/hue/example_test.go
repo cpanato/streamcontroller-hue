@@ -28,7 +28,7 @@ func Example() {
 	}
 	defer client.Close()
 
-	if err := client.SetOn(ctx, hue.TypeLight, huetest.DeskLight, true); err != nil {
+	if err := client.Set(ctx, hue.TypeLight, huetest.DeskLight, hue.Change{On: hue.On{On: true}}); err != nil {
 		panic(err)
 	}
 	light, err := client.Get(ctx, hue.TypeLight, huetest.DeskLight)

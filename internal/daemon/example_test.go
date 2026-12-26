@@ -12,5 +12,5 @@ func ExampleServe() {
 	if err := daemon.Serve(context.Background(), strings.NewReader(""), os.Stdout); err != nil {
 		panic(err)
 	}
-	// Output: {"event":"hello","protocol":1}
+	// Output: {"event":"hello","protocol":2}
 }

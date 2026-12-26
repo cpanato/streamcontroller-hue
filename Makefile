@@ -21,7 +21,7 @@ lint:
 	uvx ruff check .
 
 icons:
-	for i in on off unavailable; do rsvg-convert -w 288 assets/light-$$i.svg -o assets/light-$$i.png; done
+	for i in assets/*.svg; do rsvg-convert -w 288 $$i -o $${i%.svg}.png; done
 	rsvg-convert -w 512 -b '#1f2430' assets/light-on.svg -o store/Thumbnail.png
 
 install: build

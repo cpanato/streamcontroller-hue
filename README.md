@@ -1,11 +1,17 @@
 # Philips Hue for StreamController
 
-Toggles Philips Hue lights from a Stream Deck on Linux, over the local network.
-Each key shows whether its light is on, off or unavailable, and follows changes
-made in the Hue app.
+Controls Philips Hue from a Stream Deck on Linux, over the local network. It needs
+StreamController 1.5 and a Hue Bridge with API v2.
 
-It needs StreamController 1.5 and a Hue Bridge with API v2. Only single lights
-are supported so far.
+- **Light, room or zone** toggles, turns on, turns off or sets a fixed brightness.
+  The key shows whether the target is on, off or unavailable, and follows changes
+  made in the Hue app. A room or zone counts as on while any of its lights is on.
+- **Scene** activates a scene and confirms it for a second. It does not show
+  whether the scene is still active, because any later change replaces it.
+
+Toggling a room that has only some lights on turns all of them off. Pressing it
+again turns all of them on, so the earlier mix is lost. Smart plugs are listed as
+lights, and turning one off cuts the power of whatever is connected to it.
 
 ## How it works
 
@@ -26,7 +32,7 @@ make install
 This builds `bin/hue-deckd` and links this directory into the plugins of the
 StreamController Flatpak. Restart StreamController, open the plugin settings,
 enter the IP address of the Bridge and follow the instructions. Then add
-**Toggle light** to a key and choose a light.
+one of the actions above to a key and choose its target.
 
 ## Security
 
@@ -35,7 +41,7 @@ enter the IP address of the Bridge and follow the instructions. Then add
   address with the one in the Hue app when you pair.
 - The key is stored in the keyring through libsecret, or in a file with mode
   0600 when the keyring is unavailable. Pages and exported profiles hold only
-  the ID of the light.
+  the ID of the target.
 
 ## Remove
 
@@ -46,8 +52,8 @@ enter the IP address of the Bridge and follow the instructions. Then add
 
 ## Terminal
 
-`hue-deckd pair ADDRESS`, `list` and `toggle ID` work without StreamController.
-They use `~/.config/hue-deck/bridge.json`, the same file as `hue-deck.py`.
+Run `bin/hue-deckd` without arguments to list the commands, which work without
+StreamController. They use `~/.config/hue-deck/bridge.json`, the same file as `hue-deck.py`.
 
 ## Development
 

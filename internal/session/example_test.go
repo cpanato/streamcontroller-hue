@@ -33,13 +33,13 @@ func ExampleSession() {
 		s.Run(ctx)
 	}()
 	<-connected
-	fmt.Println(s.Toggle(ctx, hue.TypeLight, huetest.DeskLight))
+	fmt.Println(s.Start(ctx, session.Command{Operation: session.Toggle, Type: hue.TypeLight, ID: huetest.DeskLight})())
 	cancel()
 	<-done
-	// Output: true <nil>
+	// Output: <nil>
 }
 
-func ExampleToggle() {
+func ExampleExecute() {
 	bridge := huetest.New()
 	defer bridge.Close()
 	client, err := hue.New(hue.Credentials{Address: bridge.Address(), Pin: bridge.Pin(), Key: huetest.Key})
@@ -47,6 +47,10 @@ func ExampleToggle() {
 		panic(err)
 	}
 	defer client.Close()
-	fmt.Println(session.Toggle(context.Background(), client, hue.TypeLight, huetest.DeskLight))
-	// Output: true <nil>
+	on, err := session.Execute(context.Background(), client, session.Command{Operation: session.TurnOn, Type: hue.TypeLight, ID: huetest.DeskLight})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(on.On)
+	// Output: true
 }

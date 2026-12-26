@@ -11,11 +11,11 @@ from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.PluginManager.PluginBase import PluginBase
 
 # Relative imports keep these modules apart from those of other plugins.
+from .huedeck.actions import LightAction, SceneAction
 from .huedeck.bridge_settings import BridgeSettings
 from .huedeck.credentials import KeyStore
 from .huedeck.daemon import Daemon
 from .huedeck.hub import DISCONNECTED, Hub
-from .huedeck.toggle_light import ToggleLight
 
 
 class HuePlugin(PluginBase):
@@ -33,12 +33,21 @@ class HuePlugin(PluginBase):
             on_stop=lambda: GLib.idle_add(self.hub.disconnect, "daemon"),
         )
 
+        # The suffixes are saved in the pages of the user and must not change.
+        self._add_action(LightAction, "ToggleLight", "light.name")
+        self._add_action(SceneAction, "Scene", "scene.name")
+        self.register(plugin_name=self.locale_manager.get("plugin.name"))
+        if self.registered:
+            atexit.register(self.daemon.stop)
+            self.daemon.start()
+
+    def _add_action(self, action: type, suffix: str, name: str) -> None:
         self.add_action_holder(
             ActionHolder(
                 plugin_base=self,
-                action_base=ToggleLight,
-                action_id_suffix="ToggleLight",
-                action_name=self.locale_manager.get("toggle.name"),
+                action_base=action,
+                action_id_suffix=suffix,
+                action_name=self.locale_manager.get(name),
                 action_support={
                     Input.Key: ActionInputSupport.SUPPORTED,
                     Input.Dial: ActionInputSupport.UNTESTED,
@@ -46,10 +55,6 @@ class HuePlugin(PluginBase):
                 },
             )
         )
-        self.register(plugin_name=self.locale_manager.get("plugin.name"))
-        if self.registered:
-            atexit.register(self.daemon.stop)
-            self.daemon.start()
 
     def get_settings_area(self):
         return BridgeSettings(self)

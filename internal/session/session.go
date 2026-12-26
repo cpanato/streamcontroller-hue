@@ -22,33 +22,27 @@ const (
 	healthyStream = 5 * time.Second
 )
 
-// Light is a light as shown to the user.
-type Light struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Room      string `json:"room,omitempty"`
+// Target is a light, a grouped light or a scene as shown to the user.
+type Target struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Area is the room of a light, or the room or zone of a scene.
+	Area string `json:"area,omitempty"`
+	// Kind tells whether a grouped light, or the area of a scene, is a room or a
+	// zone, which may share a name.
+	Kind      string `json:"kind,omitempty"`
 	On        bool   `json:"on"`
+	Dimmable  bool   `json:"dimmable"`
 	Reachable bool   `json:"reachable"`
 }
 
-// Status is a short description of the light for the terminal.
-func (l Light) Status() string {
-	switch {
-	case !l.Reachable:
-		return "?"
-	case l.On:
-		return "on"
-	default:
-		return "off"
-	}
-}
-
-// State is a consistent view of the Bridge. While disconnected, Lights holds
+// State is a consistent view of the Bridge. While disconnected, Targets holds
 // the last known values, which must not be presented as current.
 type State struct {
 	Connected bool     `json:"connected"`
 	Reason    hue.Kind `json:"reason,omitempty"`
-	Lights    []Light  `json:"lights"`
+	Targets   []Target `json:"targets"`
 }
 
 // Session tracks one Bridge.
@@ -63,7 +57,8 @@ type Session struct {
 	reason    hue.Kind
 	resources map[string]hue.Resource
 	last      *State
-	locks     map[string]chan struct{}
+	// queues holds, per target, a channel closed when its last command ends.
+	queues map[string]chan struct{}
 }
 
 // New returns a session that reports every state change to publish. Calls to
@@ -75,7 +70,7 @@ func New(client *hue.Client, publish func(State)) *Session {
 		minBackoff: defaultMinBackoff,
 		maxBackoff: defaultMaxBackoff,
 		resources:  make(map[string]hue.Resource),
-		locks:      make(map[string]chan struct{}),
+		queues:     make(map[string]chan struct{}),
 	}
 }
 
@@ -114,38 +109,50 @@ func (s *Session) Run(ctx context.Context) {
 	}
 }
 
-// Toggle inverts a target. Commands issued while disconnected fail at once, and
-// time spent waiting for earlier commands counts against the deadline, so a
-// click never takes effect long after it happened.
-func (s *Session) Toggle(ctx context.Context, rtype, id string) (bool, error) {
+// Start reserves the place of a command among those for the same target and
+// returns the function that performs it, which must be called once and may block.
+// Commands take effect in the order of the calls to Start.
+//
+// A command fails at once while disconnected, and its deadline includes the time
+// spent waiting for earlier ones, so a click never takes effect long after it
+// happened.
+func (s *Session) Start(ctx context.Context, cmd Command) func() error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
 
 	s.mu.Lock()
 	connected, reason := s.connected, s.reason
-	lock, ok := s.locks[id]
-	if !ok {
-		lock = make(chan struct{}, 1)
-		s.locks[id] = lock
+	previous, mine := s.queues[cmd.ID], make(chan struct{})
+	if connected {
+		s.queues[cmd.ID] = mine
 	}
 	s.mu.Unlock()
-	if !connected {
-		return false, hue.Errorf(cmp.Or(reason, hue.KindUnreachable), "bridge is not connected")
-	}
 
-	select {
-	case lock <- struct{}{}:
-		defer func() { <-lock }()
-	case <-ctx.Done():
-		return false, hue.Errorf(hue.KindTimeout, "waiting for earlier commands: %w", ctx.Err())
-	}
+	return func() error {
+		defer cancel()
+		if !connected {
+			return hue.Errorf(cmp.Or(reason, hue.KindUnreachable), "bridge is not connected")
+		}
+		if previous != nil {
+			select {
+			case <-previous:
+			case <-ctx.Done():
+				// Later commands still have to wait for the earlier one.
+				go func() {
+					<-previous
+					close(mine)
+				}()
+				return hue.Errorf(hue.KindTimeout, "waiting for earlier commands: %w", ctx.Err())
+			}
+		}
+		defer close(mine)
 
-	on, err := Toggle(ctx, s.client, rtype, id)
-	if err != nil {
-		return false, err
+		on, err := Execute(ctx, s.client, cmd)
+		if err != nil || on == nil {
+			return err
+		}
+		s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{{ID: cmd.ID, Type: cmd.Type, On: on}}})
+		return nil
 	}
-	s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{{ID: id, Type: rtype, On: &hue.On{On: on}}}})
-	return on, nil
 }
 
 func (s *Session) reset(resources []hue.Resource) {
@@ -185,7 +192,7 @@ func (s *Session) apply(event hue.Event) {
 
 // publishLocked reports the state if it differs from the last one reported.
 func (s *Session) publishLocked() {
-	state := State{Connected: s.connected, Reason: s.reason, Lights: Lights(slices.Collect(maps.Values(s.resources)))}
+	state := State{Connected: s.connected, Reason: s.reason, Targets: Targets(slices.Collect(maps.Values(s.resources)))}
 	if s.last != nil && reflect.DeepEqual(*s.last, state) {
 		return
 	}
@@ -193,43 +200,87 @@ func (s *Session) publishLocked() {
 	s.publish(state)
 }
 
-// Lights derives the user visible lights, sorted by name, from an inventory.
-func Lights(resources []hue.Resource) []Light {
-	rooms := make(map[string]string)
+// Targets derives what the user can control from an inventory, sorted by type
+// and name. Scenes are sorted by area first.
+func Targets(resources []hue.Resource) []Target {
+	byID := make(map[string]hue.Resource, len(resources))
 	unreachable := make(map[string]struct{})
 	for _, r := range resources {
-		switch r.Type {
-		case hue.TypeRoom:
-			for _, child := range r.Children {
-				if r.Metadata != nil {
-					rooms[child.ID] = r.Metadata.Name
-				}
-			}
-		case hue.TypeConnectivity:
-			if r.Owner != nil && r.Status != "" && r.Status != "connected" {
-				unreachable[r.Owner.ID] = struct{}{}
-			}
+		byID[r.ID] = r
+		if r.Type == hue.TypeConnectivity && r.Owner != nil && r.Status != "" && r.Status != "connected" {
+			unreachable[r.Owner.ID] = struct{}{}
 		}
 	}
 
-	out := make([]Light, 0, len(resources))
+	// Rooms list devices and zones list lights, so membership uses both IDs.
+	rooms := make(map[string]string)
+	reachable := make(map[string]struct{})
+	out := make([]Target, 0, len(resources))
+	for _, r := range resources {
+		if r.Type == hue.TypeRoom {
+			for _, child := range r.Children {
+				rooms[child.ID] = name(r)
+			}
+		}
+	}
 	for _, r := range resources {
 		if r.Type != hue.TypeLight || r.On == nil {
 			continue
 		}
-		light := Light{ID: r.ID, Name: r.ID, On: r.On.On, Reachable: true}
-		if r.Metadata != nil {
-			light.Name = r.Metadata.Name
-		}
+		target := Target{Type: r.Type, ID: r.ID, Name: name(r), On: r.On.On, Dimmable: r.Dimming != nil, Reachable: true}
 		if r.Owner != nil {
-			light.Room = rooms[r.Owner.ID]
+			target.Area = rooms[r.Owner.ID]
 			_, down := unreachable[r.Owner.ID]
-			light.Reachable = !down
+			target.Reachable = !down
 		}
-		out = append(out, light)
+		if target.Reachable {
+			reachable[r.ID] = struct{}{}
+			if r.Owner != nil {
+				reachable[r.Owner.ID] = struct{}{}
+			}
+		}
+		out = append(out, target)
 	}
-	slices.SortFunc(out, func(a, b Light) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Room, b.Room), cmp.Compare(a.ID, b.ID))
+
+	for _, r := range resources {
+		switch r.Type {
+		case hue.TypeRoom, hue.TypeZone:
+			for _, service := range r.Services {
+				group := byID[service.ID]
+				if group.Type != hue.TypeGroupedLight || group.On == nil {
+					continue
+				}
+				out = append(out, Target{
+					Type: group.Type, ID: group.ID, Name: name(r), Kind: r.Type,
+					On: group.On.On, Dimmable: group.Dimming != nil,
+					Reachable: slices.ContainsFunc(r.Children, func(child hue.Ref) bool {
+						_, ok := reachable[child.ID]
+						return ok
+					}),
+				})
+			}
+		case hue.TypeScene:
+			target := Target{Type: r.Type, ID: r.ID, Name: name(r), Reachable: true}
+			if r.Group != nil {
+				target.Area, target.Kind = name(byID[r.Group.ID]), r.Group.Type
+			}
+			out = append(out, target)
+		}
+	}
+	slices.SortFunc(out, func(a, b Target) int {
+		byArea := 0
+		if a.Type == hue.TypeScene {
+			byArea = cmp.Compare(a.Area, b.Area)
+		}
+		return cmp.Or(cmp.Compare(a.Type, b.Type), byArea,
+			cmp.Compare(a.Name, b.Name), cmp.Compare(a.Area, b.Area), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+func name(r hue.Resource) string {
+	if r.Metadata == nil || r.Metadata.Name == "" {
+		return r.ID
+	}
+	return r.Metadata.Name
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
 	"github.com/cpanato/streamcontroller-hue/internal/daemon"
@@ -20,10 +21,12 @@ import (
 )
 
 const usage = `usage:
-  hue-deckd serve            speak the plugin protocol on stdin and stdout
-  hue-deckd pair ADDRESS     authorize a Bridge and save it for the terminal
-  hue-deckd list             list lights
-  hue-deckd toggle ID        toggle a light`
+  hue-deckd serve                             speak the plugin protocol on stdin and stdout
+  hue-deckd pair ADDRESS                      authorize a Bridge and save it for the terminal
+  hue-deckd list                              list lights, groups and scenes
+  hue-deckd toggle|on|off light|group ID
+  hue-deckd brightness light|group ID 1..100
+  hue-deckd scene ID`
 
 // savedBridge is the hue-deck.py configuration format.
 type savedBridge struct {
@@ -51,18 +54,50 @@ func run(ctx context.Context, args []string) error {
 		return pair(ctx, args[1])
 	case len(args) == 1 && args[0] == "list":
 		return withClient(func(c *hue.Client) error { return list(ctx, c) })
-	case len(args) == 2 && args[0] == "toggle":
-		return withClient(func(c *hue.Client) error {
-			on, err := session.Toggle(ctx, c, hue.TypeLight, args[1])
-			if err != nil {
-				return err
-			}
-			fmt.Printf("on=%t\n", on)
-			return nil
-		})
 	default:
-		return errors.New(usage)
+		cmd, err := parseCommand(args)
+		if err != nil {
+			return err
+		}
+		return withClient(func(c *hue.Client) error {
+			_, err := session.Execute(ctx, c, cmd)
+			return err
+		})
 	}
+}
+
+func parseCommand(args []string) (session.Command, error) {
+	if len(args) == 2 && args[0] == "scene" {
+		return session.Command{Operation: session.Recall, Type: hue.TypeScene, ID: args[1]}, nil
+	}
+	if len(args) < 3 {
+		return session.Command{}, errors.New(usage)
+	}
+	cmd := session.Command{Operation: session.Operation(args[0]), ID: args[2]}
+	switch args[1] {
+	case "light":
+		cmd.Type = hue.TypeLight
+	case "group":
+		cmd.Type = hue.TypeGroupedLight
+	default:
+		return session.Command{}, errors.New(usage)
+	}
+	switch cmd.Operation {
+	case session.Toggle, session.TurnOn, session.TurnOff:
+		if len(args) == 3 {
+			return cmd, nil
+		}
+	case session.Brightness:
+		if len(args) == 4 {
+			value, err := strconv.Atoi(args[3])
+			if err != nil {
+				return session.Command{}, fmt.Errorf("brightness: %w", err)
+			}
+			cmd.Brightness = float64(value)
+			return cmd, nil
+		}
+	}
+	return session.Command{}, errors.New(usage)
 }
 
 func configPath() (string, error) {
@@ -99,10 +134,29 @@ func list(ctx context.Context, client *hue.Client) error {
 	if err != nil {
 		return err
 	}
-	for _, light := range session.Lights(resources) {
-		fmt.Printf("%s  %-5s %s (%s)\n", light.ID, light.Status(), light.Name, light.Room)
+	for _, target := range session.Targets(resources) {
+		kind, place := target.Type, target.Area
+		if target.Type == hue.TypeGroupedLight {
+			kind, place = "group", target.Kind
+		} else if target.Kind == hue.TypeZone {
+			place += " zone"
+		}
+		fmt.Printf("%-5s %s  %-3s %s (%s)\n", kind, target.ID, power(target), target.Name, place)
 	}
 	return nil
+}
+
+func power(target session.Target) string {
+	switch {
+	case target.Type == hue.TypeScene:
+		return "-"
+	case !target.Reachable:
+		return "?"
+	case target.On:
+		return "on"
+	default:
+		return "off"
+	}
 }
 
 func pair(ctx context.Context, address string) error {

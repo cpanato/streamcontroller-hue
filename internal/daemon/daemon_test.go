@@ -95,8 +95,8 @@ func TestPairConfigureAndToggle(t *testing.T) {
 	bridge := huetest.New()
 	defer bridge.Close()
 	p := serve(t)
-	if hello := p.until(func(m message) bool { return m.Event == "hello" }); hello.Protocol != 1 {
-		t.Errorf("protocol: got = %d, want = 1", hello.Protocol)
+	if hello := p.until(func(m message) bool { return m.Event == "hello" }); hello.Protocol != 2 {
+		t.Errorf("protocol: got = %d, want = 2", hello.Protocol)
 	}
 
 	pair := map[string]string{"address": bridge.Address(), "pin": bridge.Pin()}
@@ -110,9 +110,12 @@ func TestPairConfigureAndToggle(t *testing.T) {
 
 	p.send(3, "configure", map[string]any{"bridge": creds})
 	p.until(func(m message) bool { return m.State.Connected })
-	p.send(4, "toggle", map[string]string{"type": "light", "id": huetest.DeskLight})
-	if got := p.until(answerTo(4)); string(got.Result) != `{"on":true}` {
-		t.Errorf("result: got = %s, want = {\"on\":true}", got.Result)
+	p.send(4, "run", map[string]string{"operation": "toggle", "type": "light", "id": huetest.DeskLight})
+	if got := p.until(answerTo(4)); got.Error != nil {
+		t.Errorf("run: got = %+v, want no error", got.Error)
+	}
+	if got := bridge.Writes(); len(got) != 1 {
+		t.Errorf("writes: got = %v, want one", got)
 	}
 
 	p.send(5, "configure", map[string]any{"bridge": nil})
@@ -127,8 +130,7 @@ func TestRejectedRequests(t *testing.T) {
 		want   hue.Kind
 	}{
 		{"unknown method", "explode", nil, hue.KindInvalid},
-		{"no bridge", "toggle", map[string]string{"type": "light", "id": "x"}, hue.KindAuth},
-		{"unsupported target", "toggle", map[string]string{"type": "../config", "id": "x"}, hue.KindInvalid},
+		{"no bridge", "run", map[string]string{"operation": "toggle", "type": "light", "id": "x"}, hue.KindAuth},
 		{"bad credentials", "configure", map[string]any{"bridge": map[string]string{"address": "10.0.0.1"}}, hue.KindInvalid},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

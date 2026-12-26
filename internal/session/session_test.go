@@ -14,6 +14,8 @@ import (
 	"github.com/cpanato/streamcontroller-hue/internal/huetest"
 )
 
+var toggleDesk = Command{Operation: Toggle, Type: hue.TypeLight, ID: huetest.DeskLight}
+
 type harness struct {
 	*Session
 	bridge *huetest.Bridge
@@ -70,12 +72,12 @@ func (h *harness) wait(t *testing.T, what string, ok func(State) bool) {
 	t.Fatalf("timed out waiting for %s, states: %+v", what, h.seen())
 }
 
-func find(s State, id string) (Light, bool) {
-	i := slices.IndexFunc(s.Lights, func(l Light) bool { return l.ID == id })
+func find(s State, id string) (Target, bool) {
+	i := slices.IndexFunc(s.Targets, func(l Target) bool { return l.ID == id })
 	if i < 0 {
-		return Light{}, false
+		return Target{}, false
 	}
-	return s.Lights[i], true
+	return s.Targets[i], true
 }
 
 func lightIs(id string, on bool) func(State) bool {
@@ -92,11 +94,11 @@ func TestPartialUpdateKeepsOtherFields(t *testing.T) {
 
 	states := h.seen()
 	got, _ := find(states[len(states)-1], huetest.DeskLight)
-	if want := (Light{ID: huetest.DeskLight, Name: "Lamp", Room: "Office", On: true, Reachable: true}); got != want {
+	if want := (Target{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", On: true, Dimmable: true, Reachable: true}); got != want {
 		t.Errorf("light: got = %+v, want = %+v", got, want)
 	}
 	// Same name, different target.
-	if other, _ := find(states[len(states)-1], huetest.ShelfLight); other.On || other.Room != "Bedroom" {
+	if other, _ := find(states[len(states)-1], huetest.ShelfLight); other.On || other.Area != "Bedroom" {
 		t.Errorf("other light changed: %+v", other)
 	}
 }
@@ -128,8 +130,8 @@ func TestRapidTogglesAreSerialized(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 7 {
 		wg.Go(func() {
-			if _, err := h.Toggle(t.Context(), hue.TypeLight, huetest.DeskLight); err != nil {
-				t.Errorf("Toggle: %v", err)
+			if err := h.Start(t.Context(), toggleDesk)(); err != nil {
+				t.Errorf("toggle: %v", err)
 			}
 		})
 	}
@@ -148,9 +150,8 @@ func TestTimedOutWriteIsCheckedNotRepeated(t *testing.T) {
 	h.bridge.DelayWrites(2 * time.Second)
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	on, err := h.Toggle(ctx, hue.TypeLight, huetest.DeskLight)
-	if err != nil || !on {
-		t.Errorf("Toggle: got = %v, %v, want = true, nil", on, err)
+	if err := h.Start(ctx, toggleDesk)(); err != nil {
+		t.Errorf("toggle: got = %v, want nil", err)
 	}
 	if got := len(h.bridge.Writes()); got != 1 {
 		t.Errorf("writes: got = %d, want = 1", got)
@@ -169,7 +170,7 @@ func TestToggleFailures(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := start(t)
 			h.bridge.FailNext(http.MethodPut, tt.status)
-			if _, err := h.Toggle(t.Context(), hue.TypeLight, huetest.DeskLight); hue.KindOf(err) != tt.want {
+			if err := h.Start(t.Context(), toggleDesk)(); hue.KindOf(err) != tt.want {
 				t.Errorf("kind: got = %v, want = %q", err, tt.want)
 			}
 			if got := h.bridge.Writes(); len(got) != 0 {
@@ -183,7 +184,7 @@ func TestRemovedTarget(t *testing.T) {
 	h := start(t)
 	h.bridge.Remove(huetest.DeskLight)
 	h.wait(t, "removal", func(s State) bool { _, ok := find(s, huetest.DeskLight); return !ok })
-	if _, err := h.Toggle(t.Context(), hue.TypeLight, huetest.DeskLight); hue.KindOf(err) != hue.KindNotFound {
+	if err := h.Start(t.Context(), toggleDesk)(); hue.KindOf(err) != hue.KindNotFound {
 		t.Errorf("kind: got = %v, want = %q", err, hue.KindNotFound)
 	}
 	if got := h.bridge.Writes(); len(got) != 0 {
@@ -194,7 +195,7 @@ func TestRemovedTarget(t *testing.T) {
 func TestCommandsWhileDisconnectedAreNotReplayed(t *testing.T) {
 	h := start(t)
 	h.disconnect(hue.KindUnreachable)
-	if _, err := h.Toggle(t.Context(), hue.TypeLight, huetest.DeskLight); hue.KindOf(err) != hue.KindUnreachable {
+	if err := h.Start(t.Context(), toggleDesk)(); hue.KindOf(err) != hue.KindUnreachable {
 		t.Errorf("kind: got = %v, want = %q", err, hue.KindUnreachable)
 	}
 	h.bridge.DropStreams()
@@ -206,14 +207,10 @@ func TestCommandsWhileDisconnectedAreNotReplayed(t *testing.T) {
 
 func TestQueuedCommandExpires(t *testing.T) {
 	h := start(t)
-	lock := make(chan struct{}, 1)
-	lock <- struct{}{}
-	h.Session.mu.Lock()
-	h.locks[huetest.DeskLight] = lock
-	h.Session.mu.Unlock()
+	h.Start(t.Context(), toggleDesk) // Reserved and never performed.
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	_, err := h.Toggle(ctx, hue.TypeLight, huetest.DeskLight)
+	err := h.Start(ctx, toggleDesk)()
 	if hue.KindOf(err) != hue.KindTimeout || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("error: got = %v, want a timeout", err)
 	}
@@ -228,4 +225,94 @@ func TestIdenticalStatesAreNotPublished(t *testing.T) {
 	if got := len(h.seen()) - before; got != 1 {
 		t.Errorf("published states: got = %d, want = 1", got)
 	}
+}
+
+func TestOperations(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		cmd  Command
+		want string
+	}{
+		{"light on", Command{Operation: TurnOn, Type: hue.TypeLight, ID: huetest.DeskLight}, huetest.DeskLight + "=true"},
+		{"light off", Command{Operation: TurnOff, Type: hue.TypeLight, ID: huetest.DeskLight}, huetest.DeskLight + "=false"},
+		{"brightness turns on", Command{Operation: Brightness, Type: hue.TypeLight, ID: huetest.DeskLight, Brightness: 40}, huetest.DeskLight + "=true@40"},
+		{"room", Command{Operation: Toggle, Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup}, huetest.OfficeGroup + "=true"},
+		{"zone", Command{Operation: Brightness, Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Brightness: 100}, huetest.AllGroup + "=true@100"},
+		{"scene", Command{Operation: Recall, Type: hue.TypeScene, ID: huetest.OfficeScene}, huetest.OfficeScene + "=active"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := start(t)
+			if err := h.Start(t.Context(), tt.cmd)(); err != nil {
+				t.Fatalf("command: %v", err)
+			}
+			if got := h.bridge.Writes(); !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("writes: got = %v, want = [%s]", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInvalidCommands(t *testing.T) {
+	h := start(t)
+	for _, cmd := range []Command{
+		{},
+		{Operation: Toggle, Type: hue.TypeLight},
+		{Operation: Toggle, Type: hue.TypeScene, ID: huetest.OfficeScene},
+		{Operation: Recall, Type: hue.TypeLight, ID: huetest.DeskLight},
+		{Operation: Brightness, Type: hue.TypeLight, ID: huetest.DeskLight},
+		{Operation: Brightness, Type: hue.TypeLight, ID: huetest.DeskLight, Brightness: 101},
+	} {
+		if err := h.Start(t.Context(), cmd)(); hue.KindOf(err) != hue.KindInvalid {
+			t.Errorf("%+v: got = %v, want kind %q", cmd, err, hue.KindInvalid)
+		}
+	}
+	if got := h.bridge.Writes(); len(got) != 0 {
+		t.Errorf("writes: got = %v, want none", got)
+	}
+}
+
+func TestCommandsKeepTheirOrder(t *testing.T) {
+	h := start(t)
+	operations := []Operation{TurnOn, TurnOff, TurnOn, TurnOff, TurnOff, TurnOn}
+	performs := make([]func() error, 0, len(operations))
+	want := make([]string, 0, len(operations))
+	for _, operation := range operations {
+		performs = append(performs, h.Start(t.Context(), Command{Operation: operation, Type: hue.TypeLight, ID: huetest.DeskLight}))
+		want = append(want, fmt.Sprintf("%s=%t", huetest.DeskLight, operation == TurnOn))
+	}
+	var wg sync.WaitGroup
+	for _, perform := range slices.Backward(performs) {
+		wg.Go(func() {
+			if err := perform(); err != nil {
+				t.Errorf("command: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := h.bridge.Writes(); !slices.Equal(got, want) {
+		t.Errorf("writes: got = %v, want = %v", got, want)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	h := start(t)
+	states := h.seen()
+	want := []Target{
+		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Reachable: true},
+		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Reachable: true},
+		{Type: hue.TypeLight, ID: huetest.ShelfLight, Name: "Lamp", Area: "Bedroom", Reachable: true},
+		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Reachable: true},
+		{Type: hue.TypeScene, ID: huetest.OfficeScene, Name: "Focus", Area: "Office", Kind: hue.TypeRoom, Reachable: true},
+	}
+	if got := states[len(states)-1].Targets; !slices.Equal(got, want) {
+		t.Errorf("targets:\n got = %+v\nwant = %+v", got, want)
+	}
+
+	// The only light of the room lost power, but the zone has another one.
+	h.bridge.SetReachable(false)
+	h.wait(t, "room unreachable", func(s State) bool {
+		room, _ := find(s, huetest.OfficeGroup)
+		zone, _ := find(s, huetest.AllGroup)
+		return !room.Reachable && zone.Reachable
+	})
 }

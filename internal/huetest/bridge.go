@@ -17,9 +17,14 @@ import (
 const (
 	Key       = "synthetic-key"
 	DeskLight = "11111111-1111-4111-8111-111111111111"
-	// ShelfLight has the same name as DeskLight, in another room.
+	// ShelfLight has the same name as DeskLight, in another room, and no dimming.
 	ShelfLight = "22222222-2222-4222-8222-222222222222"
+	// OfficeGroup and AllGroup are the grouped lights of a room and a zone.
+	OfficeGroup = "eeeeeeee-1111-4111-8111-111111111111"
+	AllGroup    = "eeeeeeee-2222-4222-8222-222222222222"
+	OfficeScene = "dddddddd-1111-4111-8111-111111111111"
 
+	office       = "cccccccc-1111-4111-8111-111111111111"
 	deskDevice   = "aaaaaaaa-1111-4111-8111-111111111111"
 	shelfDevice  = "aaaaaaaa-2222-4222-8222-222222222222"
 	connectivity = "bbbbbbbb-1111-4111-8111-111111111111"
@@ -43,17 +48,24 @@ type Bridge struct {
 
 // New starts a Bridge. Call Close when done.
 func New() *Bridge {
+	shelf := light(ShelfLight, "Lamp", shelfDevice)
+	delete(shelf, "dimming")
 	b := &Bridge{
 		fail:    make(map[string][]int),
 		streams: make(map[chan string]struct{}),
 		resources: []object{
 			light(DeskLight, "Lamp", deskDevice),
-			light(ShelfLight, "Lamp", shelfDevice),
+			shelf,
 			{"id": connectivity, "type": "zigbee_connectivity", "owner": ref(deskDevice, "device"), "status": "connected"},
-			{"id": "cccccccc-1111-4111-8111-111111111111", "type": "room", "metadata": object{"name": "Office"}, "children": []object{ref(deskDevice, "device")}},
+			{"id": office, "type": "room", "metadata": object{"name": "Office"}, "children": []object{ref(deskDevice, "device")}, "services": []object{ref(OfficeGroup, "grouped_light")}},
 			{"id": "cccccccc-2222-4222-8222-222222222222", "type": "room", "metadata": object{"name": "Bedroom"}, "children": []object{ref(shelfDevice, "device")}},
-			// A type whose status is an object, as real scenes have.
-			{"id": "dddddddd-1111-4111-8111-111111111111", "type": "scene", "status": object{"active": "inactive"}},
+			{"id": "cccccccc-3333-4333-8333-333333333333", "type": "zone", "metadata": object{"name": "All"}, "children": []object{ref(DeskLight, "light"), ref(ShelfLight, "light")}, "services": []object{ref(AllGroup, "grouped_light")}},
+			{"id": OfficeGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}},
+			{"id": AllGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}},
+			// Real scenes have an object as status.
+			{"id": OfficeScene, "type": "scene", "metadata": object{"name": "Focus"}, "group": ref(office, "room"), "status": object{"active": "inactive"}},
+			// An unknown type that reuses a known field with another shape.
+			{"id": "ffffffff-1111-4111-8111-111111111111", "type": "motion", "on": true},
 		},
 	}
 	mux := http.NewServeMux()
@@ -111,7 +123,7 @@ func (b *Bridge) DelayWrites(d time.Duration) {
 	b.delay = d
 }
 
-// Writes returns the accepted writes as "id=state".
+// Writes returns the accepted writes as "id=state", with "@brightness" if set.
 func (b *Bridge) Writes() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -181,9 +193,15 @@ func (b *Bridge) find(rtype, id string) object {
 }
 
 func (b *Bridge) setOn(id string, on bool) {
-	if r := b.find("light", id); r != nil {
-		r["on"] = object{"on": on}
-		b.emit("update", object{"id": id, "type": "light", "on": object{"on": on}})
+	for _, rtype := range []string{"light", "grouped_light"} {
+		if r := b.find(rtype, id); r != nil {
+			r["on"] = object{"on": on}
+			b.emit("update", object{"id": id, "type": rtype, "on": object{"on": on}})
+		}
+	}
+	members := map[string][]string{OfficeGroup: {DeskLight}, AllGroup: {DeskLight, ShelfLight}}
+	for _, member := range members[id] {
+		b.setOn(member, on)
 	}
 }
 
@@ -258,6 +276,12 @@ func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
 		On struct {
 			On bool `json:"on"`
 		} `json:"on"`
+		Dimming *struct {
+			Brightness float64 `json:"brightness"`
+		} `json:"dimming"`
+		Recall *struct {
+			Action string `json:"action"`
+		} `json:"recall"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		reply(w, http.StatusBadRequest, object{"errors": []object{{"description": "bad body"}}})
@@ -265,8 +289,24 @@ func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	b.mu.Lock()
-	b.writes = append(b.writes, fmt.Sprintf("%s=%t", id, body.On.On))
-	b.setOn(id, body.On.On)
+	write := fmt.Sprintf("%s=%t", id, body.On.On)
+	target := b.find(r.PathValue("type"), id)
+	switch {
+	case target == nil:
+		b.mu.Unlock()
+		reply(w, http.StatusNotFound, object{"errors": []object{{"description": "Not Found"}}})
+		return
+	case body.Recall != nil:
+		write = id + "=" + body.Recall.Action
+		b.setOn(DeskLight, true)
+	default:
+		if body.Dimming != nil {
+			write += fmt.Sprintf("@%g", body.Dimming.Brightness)
+			target["dimming"] = object{"brightness": body.Dimming.Brightness}
+		}
+		b.setOn(id, body.On.On)
+	}
+	b.writes = append(b.writes, write)
 	delay := b.delay
 	b.mu.Unlock()
 	select {

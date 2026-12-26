@@ -1,8 +1,8 @@
 import gc
 
-from huedeck.hub import Hub, light_labels, light_status
+from huedeck.hub import Hub, target_labels, target_status
 
-LIGHT = {"id": "11111111-aaaa", "name": "Lamp", "room": "Office", "on": True, "reachable": True}
+LIGHT = {"id": "11111111-aaaa", "type": "light", "name": "Lamp", "area": "Office", "on": True, "reachable": True}
 
 
 class Page:
@@ -24,7 +24,7 @@ class Action:
 
 
 def state(connected=True, **light):
-    return {"connected": connected, "reason": "", "lights": [{**LIGHT, **light}]}
+    return {"connected": connected, "reason": "", "targets": [{**LIGHT, **light}]}
 
 
 def test_repeated_subscription_notifies_once():
@@ -62,11 +62,11 @@ def test_actions_are_not_kept_alive():
 
 
 def test_status_never_confuses_unknown_with_off():
-    assert light_status(state(), LIGHT) == "on"
-    assert light_status(state(), {**LIGHT, "on": False}) == "off"
-    assert light_status(state(connected=False), {**LIGHT, "on": False}) == "unavailable"
-    assert light_status(state(), {**LIGHT, "reachable": False}) == "unavailable"
-    assert light_status(state(), None) == "unavailable"
+    assert target_status(state(), LIGHT) == "on"
+    assert target_status(state(), {**LIGHT, "on": False}) == "off"
+    assert target_status(state(connected=False), {**LIGHT, "on": False}) == "unavailable"
+    assert target_status(state(), {**LIGHT, "reachable": False}) == "unavailable"
+    assert target_status(state(), None) == "unavailable"
 
 
 def test_disconnect_keeps_names():
@@ -74,9 +74,17 @@ def test_disconnect_keeps_names():
     hub.publish(state())
     hub.disconnect("daemon")
     assert not hub.state["connected"]
-    assert hub.light(LIGHT["id"])["name"] == "Lamp"
+    assert hub.target(LIGHT["id"])["name"] == "Lamp"
 
 
 def test_duplicate_names_are_distinguishable():
-    lights = [LIGHT, {**LIGHT, "id": "22222222-bbbb"}, {**LIGHT, "id": "3", "room": "Bedroom"}]
-    assert light_labels(lights) == ["Lamp (Office) [11111111]", "Lamp (Office) [22222222]", "Lamp (Bedroom)"]
+    lights = [LIGHT, {**LIGHT, "id": "22222222-bbbb"}, {**LIGHT, "id": "3", "area": "Bedroom"}]
+    assert target_labels(lights, str) == ["Lamp (Office) [11111111]", "Lamp (Office) [22222222]", "Lamp (Bedroom)"]
+
+
+def test_groups_and_scenes_name_their_place():
+    group = {"id": "1", "type": "grouped_light", "name": "Office", "kind": "room"}
+    scene = {"id": "2", "type": "scene", "name": "Focus", "area": "Office", "kind": "room"}
+    in_zone = {**scene, "id": "3", "kind": "zone"}
+    text = {"target.room": "Room", "target.zone": "Zone"}.get
+    assert target_labels([group, scene, in_zone], text) == ["Room: Office", "Office: Focus", "Office (Zone): Focus"]

@@ -2,7 +2,11 @@
 
 import weakref
 
-DISCONNECTED = {"connected": False, "reason": "", "lights": []}
+DISCONNECTED = {"connected": False, "reason": "", "targets": []}
+
+LIGHT = "light"
+GROUP = "grouped_light"
+SCENE = "scene"
 
 
 def is_detached(action) -> bool:
@@ -51,21 +55,33 @@ class Hub:
         """Marks the state as unknown, keeping the names for the selectors."""
         self.publish({**self.state, "connected": False, "reason": reason})
 
-    def light(self, light_id: str | None) -> dict | None:
-        return next((light for light in self.state["lights"] if light["id"] == light_id), None)
+    def target(self, target_id: str | None) -> dict | None:
+        return next((target for target in self.state["targets"] if target["id"] == target_id), None)
 
 
-def light_status(state: dict, light: dict | None) -> str:
+def target_status(state: dict, target: dict | None) -> str:
     """Returns "on", "off" or "unavailable". Unknown is never shown as off."""
-    if not state["connected"] or light is None or not light["reachable"]:
+    if not state["connected"] or target is None or not target["reachable"]:
         return "unavailable"
-    return "on" if light["on"] else "off"
+    return "on" if target["on"] else "off"
 
 
-def light_labels(lights: list[dict]) -> list[str]:
-    """Names lights by room, adding part of the ID where that is ambiguous."""
-    labels = [f"{light['name']} ({light['room']})" if light.get("room") else light["name"] for light in lights]
+def target_labels(targets: list[dict], text) -> list[str]:
+    """Names targets by place, adding part of the ID where that is ambiguous."""
+    labels = [_label(target, text) for target in targets]
     return [
-        f"{label} [{light['id'][:8]}]" if labels.count(label) > 1 else label
-        for label, light in zip(labels, lights, strict=True)
+        f"{label} [{target['id'][:8]}]" if labels.count(label) > 1 else label
+        for label, target in zip(labels, targets, strict=True)
     ]
+
+
+def _label(target: dict, text) -> str:
+    if target["type"] == GROUP:
+        return f"{text('target.' + target['kind'])}: {target['name']}"
+    if not target.get("area"):
+        return target["name"]
+    if target["type"] == SCENE:
+        # A zone may have the name of a room, with scenes that also match.
+        zone = f" ({text('target.zone')})" if target.get("kind") == "zone" else ""
+        return f"{target['area']}{zone}: {target['name']}"
+    return f"{target['name']} ({target['area']})"

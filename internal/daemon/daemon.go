@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	protocolVersion = 1
+	protocolVersion = 2
 	maxLine         = 1 << 20
 )
 
@@ -104,9 +104,12 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 				s.answer(req.ID, func() (any, error) { return s.configure(ctx, req.Params) })
 				continue
 			}
-			wg.Go(func() {
-				s.answer(req.ID, func() (any, error) { return s.handle(ctx, req) })
-			})
+			perform := func() (any, error) { return handle(ctx, req) }
+			if req.Method == "run" {
+				// Queued here, so commands take effect in the order they arrive.
+				perform = s.command(ctx, req.Params)
+			}
+			wg.Go(func() { s.answer(req.ID, perform) })
 		}
 	}
 }
@@ -128,7 +131,7 @@ func (s *server) answer(id int64, run func() (any, error)) {
 	s.write(response{ID: id, Result: result})
 }
 
-func (s *server) handle(ctx context.Context, req request) (any, error) {
+func handle(ctx context.Context, req request) (any, error) {
 	switch req.Method {
 	case "probe":
 		var p struct {
@@ -147,31 +150,24 @@ func (s *server) handle(ctx context.Context, req request) (any, error) {
 			return nil, err
 		}
 		return hue.Pair(ctx, p.Address, p.Pin)
-	case "toggle":
-		var p struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
-		}
-		if err := decode(req.Params, &p); err != nil {
-			return nil, err
-		}
-		if p.Type != hue.TypeLight || p.ID == "" {
-			return nil, hue.Errorf(hue.KindInvalid, "unsupported target %q", p.Type)
-		}
-		s.mu.Lock()
-		current := s.current
-		s.mu.Unlock()
-		if current == nil {
-			return nil, hue.Errorf(hue.KindAuth, "no bridge configured")
-		}
-		on, err := current.session.Toggle(ctx, p.Type, p.ID)
-		if err != nil {
-			return nil, err
-		}
-		return hue.On{On: on}, nil
 	default:
 		return nil, hue.Errorf(hue.KindInvalid, "unknown method %q", req.Method)
 	}
+}
+
+func (s *server) command(ctx context.Context, params json.RawMessage) func() (any, error) {
+	var cmd session.Command
+	if err := decode(params, &cmd); err != nil {
+		return func() (any, error) { return nil, err }
+	}
+	s.mu.Lock()
+	current := s.current
+	s.mu.Unlock()
+	if current == nil {
+		return func() (any, error) { return nil, hue.Errorf(hue.KindAuth, "no bridge configured") }
+	}
+	perform := current.session.Start(ctx, cmd)
+	return func() (any, error) { return struct{}{}, perform() }
 }
 
 func (s *server) configure(ctx context.Context, params json.RawMessage) (any, error) {
@@ -183,7 +179,7 @@ func (s *server) configure(ctx context.Context, params json.RawMessage) (any, er
 	}
 	if p.Bridge == nil {
 		s.replace(nil)
-		s.publish(session.State{Reason: hue.KindAuth, Lights: []session.Light{}})
+		s.publish(session.State{Reason: hue.KindAuth, Targets: []session.Target{}})
 		return struct{}{}, nil
 	}
 	client, err := hue.New(*p.Bridge)
