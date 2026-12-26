@@ -65,3 +65,39 @@ jobs:
           done
       - name: Publish the release
         run: gh release edit "$TAG" --draft=false
+
+  # The StreamController store installs a commit, not a release. A separate job can
+  # run again if it fails, although the release is already published.
+  store:
+    name: Store branch
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Push the store branch
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Download the published archives
+        run: |
+          gh release download "$TAG" --dir published
+          scripts/check-archives.sh published "${TAG#v}"
+          for archive in published/*.tar.gz; do
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
+          done
+      - name: Push them to the store branch
+        run: |
+          parent=$(git rev-parse --verify --quiet origin/store || true)
+          commit=$(scripts/store-commit.sh published "${TAG#v}" "$parent")
+          gh auth setup-git
+          git push origin "$commit:refs/heads/store"
+          echo "Commit for the StreamController store: \`$commit\`" >> "$GITHUB_STEP_SUMMARY"

@@ -1,12 +1,14 @@
 """Runs the real hue-deckd against the simulated Bridge."""
 
+import os
+import platform
 import queue
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from huedeck.daemon import Daemon, HueError
+from huedeck.daemon import Daemon, HueError, find_binary
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 DESK = "11111111-1111-4111-8111-111111111111"
@@ -115,3 +117,23 @@ def test_missing_binary_fails_fast(tmp_path):
         daemon.call("run", operation="toggle", type="light", id=DESK).result(1)
     assert error.value.kind == "daemon"
     daemon.stop()
+
+
+@pytest.mark.parametrize(("machine", "name"), [("x86_64", "hue-deckd-amd64"), ("aarch64", "hue-deckd-arm64")])
+def test_finds_the_binary_of_the_store(tmp_path, monkeypatch, machine, name):
+    for arch in ("amd64", "arm64"):
+        (tmp_path / f"hue-deckd-{arch}").touch(mode=0o644)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    path = find_binary(str(tmp_path))
+    assert path == str(tmp_path / name)
+    assert os.access(path, os.X_OK)
+
+
+def test_prefers_the_binary_of_an_archive_or_build(tmp_path):
+    for name in ("hue-deckd", "hue-deckd-amd64", "hue-deckd-arm64"):
+        (tmp_path / name).touch(mode=0o755)
+    assert find_binary(str(tmp_path)) == str(tmp_path / "hue-deckd")
+
+
+def test_missing_binary_does_not_raise(tmp_path):
+    assert find_binary(str(tmp_path)).startswith(str(tmp_path))

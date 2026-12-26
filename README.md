@@ -136,3 +136,8 @@ The Python tests and linter need [uv](https://docs.astral.sh/uv/).
 The release workflow creates a draft, checks the uploaded archives and only then
 publishes it. Published releases are immutable: a mistake needs a new version. If
 the workflow fails, the draft stays unpublished.
+
+After publishing, it also commits the same files to the `store` branch, with the
+binaries for both architectures. The StreamController store installs a commit of
+that branch, because it does not use releases. The summary of the workflow shows
+the commit to submit to the store. Pre-releases skip this step.

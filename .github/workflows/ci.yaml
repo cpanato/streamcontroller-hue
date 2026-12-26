@@ -106,3 +106,5 @@ jobs:
         with:
           args: release --snapshot --clean --skip=sign
       - run: scripts/check-archives.sh dist
+      - name: Build the store commit without pushing it
+        run: git show --stat "$(scripts/store-commit.sh dist 0.0.0)"
