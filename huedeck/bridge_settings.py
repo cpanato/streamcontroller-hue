@@ -89,7 +89,7 @@ class BridgeSettings(Adw.PreferencesGroup):
 
     def _on_found(self, info: dict):
         self._found = info
-        self._message = self._text("bridge.found").format(**info)
+        self._message = self._text("bridge.found" if info["verified"] else "bridge.found.unverified").format(**info)
 
     def _on_paired(self, credentials: dict):
         self._found = None

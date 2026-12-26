@@ -63,7 +63,8 @@ build provenance.
 2. In StreamController, choose **Open Settings** in the menu, go to **Plugins** and
    choose **Open Settings** next to **Philips Hue**.
 3. Enter the address and choose **Connect**. The status shows the model and the
-   certificate of the Bridge.
+   ID of the Bridge, and warns you if its certificate is not signed by Signify,
+   the maker of Hue.
 4. Press the round button on the Bridge and choose **Pair** within 30 seconds. The
    status changes to **Connected**.
 
@@ -94,9 +95,11 @@ extracted into your clone.
 
 ## Security
 
-- The first connection trusts the certificate it sees and pins its SHA-256. If
-  the certificate changes, the plugin stops before sending the key. Compare the
-  address with the one in the Hue app when you pair.
+- When you pair, the plugin checks that Signify issued the certificate to the ID
+  that the Bridge reports. Older Bridges may have a certificate without this
+  signature, so the plugin warns you and lets you decide.
+- Pairing pins the SHA-256 of the certificate. If the certificate changes, the
+  plugin stops before sending the key.
 - The key is stored in the keyring through libsecret, or in a file with mode
   0600 when the keyring is unavailable. Pages and exported profiles hold only
   the ID of the target.

@@ -7,7 +7,7 @@ from concurrent.futures import Future
 
 from loguru import logger as log
 
-PROTOCOL = 3
+PROTOCOL = 4
 MAX_BACKOFF = 30.0
 
 
