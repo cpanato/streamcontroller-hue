@@ -31,10 +31,12 @@ type Target struct {
 	Area string `json:"area,omitempty"`
 	// Kind tells whether a grouped light, or the area of a scene, is a room or a
 	// zone, which may share a name.
-	Kind      string `json:"kind,omitempty"`
-	On        bool   `json:"on"`
-	Dimmable  bool   `json:"dimmable"`
-	Reachable bool   `json:"reachable"`
+	Kind     string `json:"kind,omitempty"`
+	On       bool   `json:"on"`
+	Dimmable bool   `json:"dimmable"`
+	// Brightness is a percentage, kept by the Bridge while the target is off.
+	Brightness float64 `json:"brightness"`
+	Reachable  bool    `json:"reachable"`
 }
 
 // State is a consistent view of the Bridge. While disconnected, Targets holds
@@ -53,12 +55,15 @@ type Session struct {
 	maxBackoff time.Duration
 
 	mu        sync.Mutex
+	closed    bool
 	connected bool
 	reason    hue.Kind
 	resources map[string]hue.Resource
 	last      *State
 	// queues holds, per target, a channel closed when its last command ends.
 	queues map[string]chan struct{}
+	// adjustments holds the brightness being dialed, per target.
+	adjustments map[string]*adjustment
 }
 
 // New returns a session that reports every state change to publish. Calls to
@@ -71,12 +76,15 @@ func New(client *hue.Client, publish func(State)) *Session {
 		maxBackoff: defaultMaxBackoff,
 		resources:  make(map[string]hue.Resource),
 		queues:     make(map[string]chan struct{}),
+
+		adjustments: make(map[string]*adjustment),
 	}
 }
 
-// Run keeps the session connected until ctx is done.
+// Run keeps the session connected until ctx is done. Nothing is published after
+// it returns.
 func (s *Session) Run(ctx context.Context) {
-	defer s.client.Close()
+	defer s.close()
 	backoff := s.minBackoff
 	for {
 		var opened time.Time
@@ -117,6 +125,16 @@ func (s *Session) Run(ctx context.Context) {
 // spent waiting for earlier ones, so a click never takes effect long after it
 // happened.
 func (s *Session) Start(ctx context.Context, cmd Command) func() error {
+	if cmd.Operation == Adjust {
+		return s.adjust(ctx, cmd)
+	}
+	s.mu.Lock()
+	delete(s.adjustments, cmd.ID) // An explicit command replaces what was dialed.
+	s.mu.Unlock()
+	return s.enqueue(ctx, cmd)
+}
+
+func (s *Session) enqueue(ctx context.Context, cmd Command) func() error {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 
 	s.mu.Lock()
@@ -146,13 +164,20 @@ func (s *Session) Start(ctx context.Context, cmd Command) func() error {
 		}
 		defer close(mine)
 
-		on, err := Execute(ctx, s.client, cmd)
-		if err != nil || on == nil {
+		change, err := Execute(ctx, s.client, cmd)
+		if err != nil || change == nil {
 			return err
 		}
-		s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{{ID: cmd.ID, Type: cmd.Type, On: on}}})
+		s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{{ID: cmd.ID, Type: cmd.Type, On: &change.On, Dimming: change.Dimming}}})
 		return nil
 	}
+}
+
+func (s *Session) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed, s.connected, s.reason = true, false, hue.KindUnreachable
+	s.client.Close()
 }
 
 func (s *Session) reset(resources []hue.Resource) {
@@ -177,6 +202,9 @@ func (s *Session) apply(event hue.Event) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range event.Resources {
+		if r.On != nil && !r.On.On {
+			delete(s.adjustments, r.ID)
+		}
 		known, ok := s.resources[r.ID]
 		switch {
 		case event.Type == hue.EventDelete:
@@ -192,7 +220,15 @@ func (s *Session) apply(event hue.Event) {
 
 // publishLocked reports the state if it differs from the last one reported.
 func (s *Session) publishLocked() {
+	if s.closed {
+		return
+	}
 	state := State{Connected: s.connected, Reason: s.reason, Targets: Targets(slices.Collect(maps.Values(s.resources)))}
+	for i, target := range state.Targets {
+		if a, ok := s.adjustments[target.ID]; ok {
+			state.Targets[i].Brightness = a.want
+		}
+	}
 	if s.last != nil && reflect.DeepEqual(*s.last, state) {
 		return
 	}
@@ -227,7 +263,7 @@ func Targets(resources []hue.Resource) []Target {
 		if r.Type != hue.TypeLight || r.On == nil {
 			continue
 		}
-		target := Target{Type: r.Type, ID: r.ID, Name: name(r), On: r.On.On, Dimmable: r.Dimming != nil, Reachable: true}
+		target := Target{Type: r.Type, ID: r.ID, Name: name(r), On: r.On.On, Dimmable: r.Dimming != nil, Brightness: brightness(r), Reachable: true}
 		if r.Owner != nil {
 			target.Area = rooms[r.Owner.ID]
 			_, down := unreachable[r.Owner.ID]
@@ -252,7 +288,7 @@ func Targets(resources []hue.Resource) []Target {
 				}
 				out = append(out, Target{
 					Type: group.Type, ID: group.ID, Name: name(r), Kind: r.Type,
-					On: group.On.On, Dimmable: group.Dimming != nil,
+					On: group.On.On, Dimmable: group.Dimming != nil, Brightness: brightness(group),
 					Reachable: slices.ContainsFunc(r.Children, func(child hue.Ref) bool {
 						_, ok := reachable[child.ID]
 						return ok
@@ -276,6 +312,13 @@ func Targets(resources []hue.Resource) []Target {
 			cmp.Compare(a.Name, b.Name), cmp.Compare(a.Area, b.Area), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+func brightness(r hue.Resource) float64 {
+	if r.Dimming == nil {
+		return 0
+	}
+	return r.Dimming.Brightness
 }
 
 func name(r hue.Resource) string {

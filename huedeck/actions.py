@@ -7,6 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
+from src.backend.DeckManagement.InputIdentifier import Input
 from src.backend.PluginManager.ActionBase import ActionBase
 
 from .hub import GROUP, LIGHT, SCENE, target_labels, target_status
@@ -16,6 +17,7 @@ ERROR_SECONDS = 2
 CONFIRMATION_SECONDS = 1
 OPERATIONS = ["toggle", "on", "off", "brightness"]
 DEFAULT_BRIGHTNESS = 50
+DEFAULT_DIAL_STEP = 5
 
 
 class HueAction(ActionBase):
@@ -28,7 +30,7 @@ class HueAction(ActionBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.has_configuration = True
-        self._shown: str | None = None
+        self._shown: tuple[str, str | None] | None = None
         self._row: Adw.ComboRow | None = None
         self._row_ids: list[str | None] = []
         self._row_labels: list[str] = []
@@ -39,6 +41,10 @@ class HueAction(ActionBase):
 
     def icon(self) -> str:
         raise NotImplementedError
+
+    def label(self) -> str | None:
+        """Returns the text under the icon, or None to leave the labels alone."""
+        return None
 
     def on_success(self) -> None:
         """Runs on the UI thread after the Bridge accepted the command."""
@@ -61,7 +67,10 @@ class HueAction(ActionBase):
         if config.get("target") is None:
             GLib.idle_add(self._show_failure)
             return
-        self.plugin_base.daemon.call("run", **self.command(config)).add_done_callback(
+        self._run(self.command(config))
+
+    def _run(self, command: dict) -> None:
+        self.plugin_base.daemon.call("run", **command).add_done_callback(
             lambda future: GLib.idle_add(self.on_success if future.exception() is None else self._show_failure)
         )
 
@@ -99,11 +108,16 @@ class HueAction(ActionBase):
         if not self.on_ready_called or not self.get_is_present():
             self._shown = None  # Draw again when the key is back on screen.
             return
-        icon = self.icon()
-        if icon == self._shown:
+        icon, label = shown = self.icon(), self.label()
+        if shown == self._shown:
             return
-        self.set_media(media_path=self.get_asset_path(f"{icon}.png"), size=0.8)
-        self._shown = icon
+        path = self.get_asset_path(f"{icon}.png")
+        if label is None:
+            self.set_media(media_path=path, size=0.8)
+        else:
+            self.set_media(media_path=path, size=0.65, valign=-1)
+            self.set_bottom_label(label)
+        self._shown = shown
 
     def get_config_rows(self) -> list[Adw.PreferencesRow]:
         self._row = Adw.ComboRow(
@@ -159,6 +173,35 @@ class LightAction(HueAction):
     OPERATION = "toggle"
     TITLE = "light.target.title"
 
+    def is_dial(self) -> bool:
+        return isinstance(self.input_ident, Input.Dial)
+
+    def event_callback(self, event, data=None):
+        if event == Input.Dial.Events.TURN_CW:
+            self._turn(1)
+        elif event == Input.Dial.Events.TURN_CCW:
+            self._turn(-1)
+        elif event == Input.Dial.Events.SHORT_TOUCH_PRESS:
+            self.on_key_down()
+        else:
+            super().event_callback(event, data)
+
+    def _turn(self, direction: int) -> None:
+        config = self.config()
+        if config.get("target") is None:
+            GLib.idle_add(self._show_failure)
+            return
+        delta = direction * config.get("dial_step", DEFAULT_DIAL_STEP)
+        self._run({"operation": "adjust", "type": config["type"], "id": config["target"], "delta": delta})
+
+    def label(self) -> str | None:
+        if not self.is_dial():
+            return None
+        target = self.target()
+        if target_status(self.plugin_base.hub.state, target) != "on" or not target["dimmable"]:
+            return ""
+        return f"{round(target['brightness'])}%"
+
     def icon(self) -> str:
         return f"light-{target_status(self.plugin_base.hub.state, self.target())}"
 
@@ -171,7 +214,8 @@ class LightAction(HueAction):
 
     def warning(self) -> str:
         target = self.target()
-        if target is not None and not target["dimmable"] and self.config().get("operation") == "brightness":
+        needs_dimming = self.is_dial() or self.config().get("operation") == "brightness"
+        if target is not None and not target["dimmable"] and needs_dimming:
             return self.text("light.not_dimmable")
         return super().warning()
 
@@ -195,7 +239,14 @@ class LightAction(HueAction):
 
         operations.connect("notify::selected", on_operation)
         brightness.connect("notify::value", lambda row, _: self.update_config(brightness=int(row.get_value())))
-        return [*super().get_config_rows(), operations, brightness]
+        rows = [*super().get_config_rows(), operations, brightness]
+        if self.is_dial():
+            step = Adw.SpinRow.new_with_range(1, 25, 1)
+            step.set_title(self.text("light.dial_step.title"))
+            step.set_value(config.get("dial_step", DEFAULT_DIAL_STEP))
+            step.connect("notify::value", lambda row, _: self.update_config(dial_step=int(row.get_value())))
+            rows.append(step)
+        return rows
 
 
 class SceneAction(HueAction):
@@ -214,6 +265,10 @@ class SceneAction(HueAction):
         if target_status(self.plugin_base.hub.state, self.target()) == "unavailable":
             return "scene-unavailable"
         return "scene-done" if time.monotonic() < self._confirm_until else "scene"
+
+    def label(self) -> str | None:
+        """Returns the text under the icon, or None to leave the labels alone."""
+        return None
 
     def on_success(self) -> None:
         self._confirm_until = time.monotonic() + CONFIRMATION_SECONDS

@@ -47,10 +47,10 @@ func ExampleExecute() {
 		panic(err)
 	}
 	defer client.Close()
-	on, err := session.Execute(context.Background(), client, session.Command{Operation: session.TurnOn, Type: hue.TypeLight, ID: huetest.DeskLight})
+	change, err := session.Execute(context.Background(), client, session.Command{Operation: session.TurnOn, Type: hue.TypeLight, ID: huetest.DeskLight})
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(on.On)
+	fmt.Println(change.On.On)
 	// Output: true
 }

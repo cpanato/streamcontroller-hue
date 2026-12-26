@@ -24,8 +24,10 @@ type harness struct {
 	states []State
 }
 
+// start connects a session to its own Bridge, so tests using it run in parallel.
 func start(t *testing.T) *harness {
 	t.Helper()
+	t.Parallel()
 	b := huetest.New()
 	client, err := hue.New(hue.Credentials{Address: b.Address(), Pin: b.Pin(), Key: huetest.Key})
 	if err != nil {
@@ -94,7 +96,7 @@ func TestPartialUpdateKeepsOtherFields(t *testing.T) {
 
 	states := h.seen()
 	got, _ := find(states[len(states)-1], huetest.DeskLight)
-	if want := (Target{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", On: true, Dimmable: true, Reachable: true}); got != want {
+	if want := (Target{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", On: true, Dimmable: true, Brightness: 50, Reachable: true}); got != want {
 		t.Errorf("light: got = %+v, want = %+v", got, want)
 	}
 	// Same name, different target.
@@ -298,10 +300,10 @@ func TestTargets(t *testing.T) {
 	h := start(t)
 	states := h.seen()
 	want := []Target{
-		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Reachable: true},
-		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Reachable: true},
+		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Brightness: 50, Reachable: true},
+		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Brightness: 50, Reachable: true},
 		{Type: hue.TypeLight, ID: huetest.ShelfLight, Name: "Lamp", Area: "Bedroom", Reachable: true},
-		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Reachable: true},
+		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Brightness: 50, Reachable: true},
 		{Type: hue.TypeScene, ID: huetest.OfficeScene, Name: "Focus", Area: "Office", Kind: hue.TypeRoom, Reachable: true},
 	}
 	if got := states[len(states)-1].Targets; !slices.Equal(got, want) {

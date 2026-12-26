@@ -6,6 +6,9 @@ StreamController 1.5 and a Hue Bridge with API v2.
 - **Light, room or zone** toggles, turns on, turns off or sets a fixed brightness.
   The key shows whether the target is on, off or unavailable, and follows changes
   made in the Hue app. A room or zone counts as on while any of its lights is on.
+  On a Stream Deck +, turning a dial changes the brightness and pressing it runs
+  the chosen operation. Turning down stops at 1%, and turning up lights a target
+  that was off.
 - **Scene** activates a scene and confirms it for a second. It does not show
   whether the scene is still active, because any later change replaces it.
 

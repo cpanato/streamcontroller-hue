@@ -8,6 +8,7 @@
     "light.operation.off": "Desligar",
     "light.operation.brightness": "Definir brilho",
     "light.brightness.title": "Brilho (%)",
+    "light.dial_step.title": "Brilho por passo do dial (%)",
     "light.not_dimmable": "Este dispositivo não tem controle de brilho.",
     "scene.name": "Cena",
     "scene.target.title": "Cena",

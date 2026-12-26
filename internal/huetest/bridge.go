@@ -303,6 +303,7 @@ func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
 		if body.Dimming != nil {
 			write += fmt.Sprintf("@%g", body.Dimming.Brightness)
 			target["dimming"] = object{"brightness": body.Dimming.Brightness}
+			b.emit("update", object{"id": id, "type": target["type"], "dimming": target["dimming"]})
 		}
 		b.setOn(id, body.On.On)
 	}
