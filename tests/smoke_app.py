@@ -98,12 +98,12 @@ try:
     exposed = [p for p in Path(data, "settings").rglob("*.json") if "synthetic-key" in p.read_text()]
     assert not exposed, exposed
 
-    def add(suffix, settings=None):
+    def add(suffix, settings=None, input_ident=None):
         """Adds a key on its own page and records what it shows."""
         deck, drawn, errors = Deck(), [], []
         deck.settings = settings or {}
         action = plugin.action_holders[f"io_github_cpanato_Hue::{suffix}"].init_and_get_action(
-            deck_controller=deck, page=deck, state=0, input_ident=Input.Key("0x0")
+            deck_controller=deck, page=deck, state=0, input_ident=input_ident or Input.Key("0x0")
         )
         action.set_media = lambda media_path, **_: drawn.append(os.path.basename(media_path))
         action.show_error = lambda **_: errors.append(True)
@@ -157,6 +157,29 @@ try:
     wait("scene confirmed for a moment", lambda: scene_drawn[-2:] == ["scene-done.png", "scene.png"])
     assert writes()[-1] == f"{SCENE}=active"
     scene_deck.actions = []
+
+    dial_deck, dial, dial_drawn, dial_errors = add(
+        "ToggleLight", {"schema": 1, "operation": "toggle", "type": "light", "target": DESK}, Input.Dial("0")
+    )
+    labels = []
+    dial.set_bottom_label = labels.append
+    dial.on_ready_called = True
+    dial.on_ready()
+    wait("dial of a light that is off", lambda: dial_drawn[-1:] == ["light-on.png"] or labels[-1:] == [""])
+    bridge("off")
+    wait("dial shows no brightness while off", lambda: labels[-1] == "")
+    for _ in range(4):
+        dial.event_callback(Input.Dial.Events.TURN_CW)
+    wait("dial raises the brightness", lambda: labels[-1] == "20%" and writes()[-1] == f"{DESK}=true@20")
+    dial_rows = dial.get_config_rows()
+    dial_rows[-1].set_value(10)
+    assert dial_deck.settings["dial_step"] == 10
+    dial.event_callback(Input.Dial.Events.TURN_CCW)
+    wait("dial lowers the brightness", lambda: writes()[-1] == f"{DESK}=true@10")
+    dial.event_callback(Input.Dial.Events.DOWN)
+    wait("dial press toggles", lambda: writes()[-1] == f"{DESK}=false" and labels[-1] == "")
+    assert not dial_errors
+    dial_deck.actions = []
 
     row.set_selected(action._row_ids.index(DESK))
     operation.set_selected(0)

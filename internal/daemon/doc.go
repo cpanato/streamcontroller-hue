@@ -2,7 +2,7 @@
 //
 // Each line is one message. The daemon starts by announcing its version:
 //
-//	{"event":"hello","protocol":2}
+//	{"event":"hello","protocol":3}
 //
 // Requests carry an id that is echoed in exactly one answer, which has either a
 // result or an error:

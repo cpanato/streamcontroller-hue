@@ -34,14 +34,14 @@ class HuePlugin(PluginBase):
         )
 
         # The suffixes are saved in the pages of the user and must not change.
-        self._add_action(LightAction, "ToggleLight", "light.name")
-        self._add_action(SceneAction, "Scene", "scene.name")
+        self._add_action(LightAction, "ToggleLight", "light.name", dial=ActionInputSupport.SUPPORTED)
+        self._add_action(SceneAction, "Scene", "scene.name", dial=ActionInputSupport.UNTESTED)
         self.register(plugin_name=self.locale_manager.get("plugin.name"))
         if self.registered:
             atexit.register(self.daemon.stop)
             self.daemon.start()
 
-    def _add_action(self, action: type, suffix: str, name: str) -> None:
+    def _add_action(self, action: type, suffix: str, name: str, dial: ActionInputSupport) -> None:
         self.add_action_holder(
             ActionHolder(
                 plugin_base=self,
@@ -50,7 +50,7 @@ class HuePlugin(PluginBase):
                 action_name=self.locale_manager.get(name),
                 action_support={
                     Input.Key: ActionInputSupport.SUPPORTED,
-                    Input.Dial: ActionInputSupport.UNTESTED,
+                    Input.Dial: dial,
                     Input.Touchscreen: ActionInputSupport.UNSUPPORTED,
                 },
             )

@@ -20,6 +20,8 @@ const (
 	TurnOff    Operation = "off"
 	Brightness Operation = "brightness"
 	Recall     Operation = "recall"
+	// Adjust changes the brightness by Delta. Only a Session supports it.
+	Adjust Operation = "adjust"
 )
 
 // Command changes one target.
@@ -29,6 +31,8 @@ type Command struct {
 	ID        string    `json:"id"`
 	// Brightness is a percentage from 1 to 100, for the Brightness operation.
 	Brightness float64 `json:"brightness,omitempty"`
+	// Delta is a number of percentage points, for the Adjust operation.
+	Delta float64 `json:"delta,omitempty"`
 }
 
 func (c Command) validate() error {
@@ -47,11 +51,10 @@ func (c Command) validate() error {
 	return nil
 }
 
-// Execute performs a command and returns the resulting power state, or nil for a
-// scene. A toggle reads the current state and writes the opposite explicitly.
+// Execute performs a command and returns the resulting state, or nil for a scene. A toggle reads the current state and writes the opposite explicitly.
 // When the outcome of a write is unknown, the state is read back and the write
 // is never repeated.
-func Execute(ctx context.Context, client *hue.Client, cmd Command) (*hue.On, error) {
+func Execute(ctx context.Context, client *hue.Client, cmd Command) (*hue.Change, error) {
 	if err := cmd.validate(); err != nil {
 		return nil, err
 	}
@@ -76,7 +79,7 @@ func Execute(ctx context.Context, client *hue.Client, cmd Command) (*hue.On, err
 
 	err := client.Set(ctx, cmd.Type, cmd.ID, change)
 	if err == nil {
-		return &change.On, nil
+		return &change, nil
 	}
 	if kind := hue.KindOf(err); kind != hue.KindTimeout && kind != hue.KindUnreachable {
 		return nil, err
@@ -88,7 +91,7 @@ func Execute(ctx context.Context, client *hue.Client, cmd Command) (*hue.On, err
 	if readErr != nil || !matches(after, change) {
 		return nil, err
 	}
-	return &change.On, nil
+	return &change, nil
 }
 
 func matches(r hue.Resource, change hue.Change) bool {

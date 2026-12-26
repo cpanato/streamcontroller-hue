@@ -8,6 +8,7 @@
     "light.operation.off": "Turn off",
     "light.operation.brightness": "Set brightness",
     "light.brightness.title": "Brightness (%)",
+    "light.dial_step.title": "Brightness per dial step (%)",
     "light.not_dimmable": "This device has no brightness control.",
     "scene.name": "Scene",
     "scene.target.title": "Scene",

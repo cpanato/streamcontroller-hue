@@ -95,8 +95,8 @@ func TestPairConfigureAndToggle(t *testing.T) {
 	bridge := huetest.New()
 	defer bridge.Close()
 	p := serve(t)
-	if hello := p.until(func(m message) bool { return m.Event == "hello" }); hello.Protocol != 2 {
-		t.Errorf("protocol: got = %d, want = 2", hello.Protocol)
+	if hello := p.until(func(m message) bool { return m.Event == "hello" }); hello.Protocol != 3 {
+		t.Errorf("protocol: got = %d, want = 3", hello.Protocol)
 	}
 
 	pair := map[string]string{"address": bridge.Address(), "pin": bridge.Pin()}
