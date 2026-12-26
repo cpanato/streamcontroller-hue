@@ -1,6 +1,8 @@
 """Runs hue-deckd and speaks its line-delimited JSON protocol."""
 
 import json
+import os
+import platform
 import subprocess
 import threading
 from concurrent.futures import Future
@@ -9,12 +11,31 @@ from loguru import logger as log
 
 PROTOCOL = 4
 MAX_BACKOFF = 30.0
+ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 
 
 class HueError(Exception):
     def __init__(self, kind: str, message: str = ""):
         super().__init__(f"{kind}: {message}")
         self.kind = kind
+
+
+def find_binary(folder: str) -> str:
+    """Returns the hue-deckd for this computer.
+
+    The StreamController store installs one binary for each architecture and drops
+    their executable bit.
+    """
+    path = os.path.join(folder, "hue-deckd")
+    if not os.path.exists(path):
+        machine = platform.machine()
+        path = f"{path}-{ARCHITECTURES.get(machine, machine)}"
+    try:
+        if not os.access(path, os.X_OK):
+            os.chmod(path, 0o755)
+    except OSError as e:
+        log.error(f"Hue: cannot prepare {path}: {e}")
+    return path
 
 
 class Daemon:

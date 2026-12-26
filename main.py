@@ -14,7 +14,7 @@ from src.backend.PluginManager.PluginBase import PluginBase
 from .huedeck.actions import LightAction, SceneAction
 from .huedeck.bridge_settings import BridgeSettings
 from .huedeck.credentials import KeyStore
-from .huedeck.daemon import Daemon
+from .huedeck.daemon import Daemon, find_binary
 from .huedeck.hub import DISCONNECTED, Hub
 
 
@@ -27,7 +27,7 @@ class HuePlugin(PluginBase):
         self.hub = Hub()
         self.keys = KeyStore(os.path.join(os.path.dirname(self.settings_path), "bridge.key"))
         self.daemon = Daemon(
-            [os.path.join(self.PATH, "bin", "hue-deckd"), "serve"],
+            [find_binary(os.path.join(self.PATH, "bin")), "serve"],
             on_start=self._configure,
             on_state=lambda state: GLib.idle_add(self.hub.publish, state),
             on_stop=lambda: GLib.idle_add(self.hub.disconnect, "daemon"),
