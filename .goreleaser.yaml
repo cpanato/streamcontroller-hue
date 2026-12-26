@@ -1,0 +1,64 @@
+version: 2
+
+project_name: streamcontroller-hue
+
+builds:
+  - id: hue-deckd
+    main: ./cmd/hue-deckd
+    # StreamController runs the binary from this folder of the plugin.
+    binary: bin/hue-deckd
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  # The archive holds one folder, named after the plugin ID, to extract into the
+  # plugins of StreamController.
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: io_github_cpanato_Hue
+    files:
+      - LICENSE
+      - README.md
+      - attribution.json
+      - main.py
+      - manifest.json
+      - assets/*
+      - assets/glyphs/*
+      - huedeck/*.py
+      - locales/*.json
+      - store/*
+
+checksum:
+  name_template: checksums.txt
+
+# Keyless signatures of the archives and the checksums, made with the identity of
+# the release workflow.
+signs:
+  - cmd: cosign
+    artifacts: all
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - --bundle=${signature}
+      - ${artifact}
+
+changelog:
+  use: github-native
+
+release:
+  # Published releases are immutable in this repository. The release workflow
+  # checks the draft and publishes it as the last step.
+  draft: true
+  replace_existing_draft: true
+  prerelease: auto
