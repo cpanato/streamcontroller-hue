@@ -13,29 +13,61 @@ StreamController 1.5 and a Hue Bridge with API v2.
   whether the scene is still active, because any later change replaces it.
 
 Toggling a room that has only some lights on turns all of them off. Pressing it
-again turns all of them on, so the earlier mix is lost. Smart plugs are listed as
-lights, and turning one off cuts the power of whatever is connected to it.
+again turns all of them on, so the earlier mix is lost. Smart plugs count as
+lights, also within a room or zone, and turning one off cuts the power of whatever
+is connected to it.
 
 ## How it works
 
 StreamController loads plugins in Python, so `main.py` and `huedeck/` register
-the action, draw the keys and store the application key. Everything about Hue
+the actions, draw the keys and store the application key. Everything about Hue
 lives in `hue-deckd`, a static Go binary that the plugin starts once and talks to
 in JSON lines over stdin and stdout. See `internal/daemon/doc.go` for the
 protocol.
 
 ## Install
 
-Building needs Go 1.26 or newer.
+You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.StreamController),
+Git, Make and Go 1.26 or newer.
+
+1. Clone the repository into a folder that you will keep, because the plugin runs
+   from it:
+
+   ```sh
+   git clone https://github.com/cpanato/streamcontroller-hue.git
+   cd streamcontroller-hue
+   make install
+   ```
+
+   This builds `bin/hue-deckd` and links the folder into the plugins of
+   StreamController.
+
+2. Quit StreamController from its tray icon and open it again. Closing the window
+   is not enough, because the app keeps running in the background.
+
+### Pair the Bridge
+
+1. Find the IP address of the Bridge in the Hue app.
+2. In StreamController, choose **Open Settings** in the menu, go to **Plugins** and
+   choose **Open Settings** next to **Philips Hue**.
+3. Enter the address and choose **Connect**. The status shows the model and the
+   certificate of the Bridge.
+4. Press the round button on the Bridge and choose **Pair** within 30 seconds. The
+   status changes to **Connected**.
+
+### Add a key or dial
+
+Select a key or dial, add one of the **Philips Hue** actions and choose its target.
+
+### Update
 
 ```sh
+git pull
 make install
 ```
 
-This builds `bin/hue-deckd` and links this directory into the plugins of the
-StreamController Flatpak. Restart StreamController, open the plugin settings,
-enter the IP address of the Bridge and follow the instructions. Then add
-one of the actions above to a key and choose its target.
+Then quit StreamController from its tray icon and open it again. The keys and the
+pairing are kept.
 
 ## Security
 
@@ -49,18 +81,22 @@ one of the actions above to a key and choose its target.
 ## Remove
 
 1. In the plugin settings, choose **Forget Bridge** to delete the key.
-2. Run `make uninstall` and restart StreamController.
+2. Run `make uninstall`, then quit StreamController from its tray icon and open it
+   again. The trash button in the plugin settings also works. Both keep your clone.
 3. Revoke the authorization named `streamcontroller_hue` in your Hue account.
    Forgetting the Bridge does not do this.
 
 ## Terminal
 
 Run `bin/hue-deckd` without arguments to list the commands, which work without
-StreamController. They use `~/.config/hue-deck/bridge.json`, the same file as `hue-deck.py`.
+StreamController. They need their own pairing, with `bin/hue-deckd pair ADDRESS`,
+which saves the key in `~/.config/hue-deck/bridge.json` with mode 0600.
 
 ## Development
 
+The Python tests and linter need [uv](https://docs.astral.sh/uv/).
+
 - `make test` runs the Go and Python tests against a simulated Bridge.
-- `make smoke` runs the Python tests and then the plugin with the real StreamController classes
-  inside the Flatpak, without a deck.
+- `make smoke` runs the Python tests and then the plugin with the real
+  StreamController classes inside the Flatpak, without a deck.
 - `make lint` runs golangci-lint and ruff. CI runs the tests and the linters.

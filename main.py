@@ -62,6 +62,11 @@ class HuePlugin(PluginBase):
     def on_uninstall(self) -> None:
         self.daemon.stop()
         super().on_uninstall()
+        # The app deletes the target of a linked plugin, which is the clone of the
+        # user. Leave an empty folder for it to delete instead.
+        if os.path.islink(self.PATH):
+            os.unlink(self.PATH)
+            os.mkdir(self.PATH)
 
     def bridge(self) -> dict | None:
         """Address and pin of the paired Bridge. The key is stored elsewhere."""

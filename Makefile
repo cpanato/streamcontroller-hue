@@ -32,6 +32,7 @@ icons:
 	python3 assets/icons.py
 
 install: build
+	mkdir -p "$(PLUGINS)"
 	ln -sfnT "$(CURDIR)" "$(PLUGINS)/$(ID)"
 
 uninstall:

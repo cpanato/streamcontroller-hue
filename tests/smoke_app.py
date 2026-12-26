@@ -217,6 +217,14 @@ try:
 
     settings._on_forget(None)
     wait("key deleted", lambda: plugin.keys.load(pin) is None)
+
+    # The app calls on_uninstall and then deletes PATH, or its target if a link.
+    assert os.path.islink(plugin.PATH), plugin.PATH
+    plugin.on_uninstall()
+    assert not os.path.islink(plugin.PATH), "uninstalling would delete the clone"
+    assert os.listdir(plugin.PATH) == []
+    assert (ROOT / "main.py").exists()
+    print("ok: uninstalling keeps the clone")
     print("PASS")
 finally:
     plugin.keys.delete(pin)
