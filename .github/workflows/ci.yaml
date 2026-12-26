@@ -15,7 +15,7 @@ permissions: {}
 jobs:
   go:
     name: Go tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # Clone the repository
@@ -35,7 +35,7 @@ jobs:
 
   python:
     name: Python tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # Clone the repository
@@ -58,7 +58,7 @@ jobs:
 
   lint:
     name: Lint
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # Clone the repository
@@ -85,7 +85,7 @@ jobs:
 
   archives:
     name: Release archives
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read # Clone the repository
