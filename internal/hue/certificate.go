@@ -10,7 +10,8 @@ import (
 	"sync"
 )
 
-// rootsPEM holds the private authorities that sign Bridge certificates:
+// rootsPEM holds the private authorities that sign Bridge certificates. See
+// roots.md for their origin and how to generate the file:
 //
 //	root-bridge     SHA-256 f0bd8e6509e82f774d63bc009d5388c969fe3dcf7d6d541d6351b72b898d8acf
 //	Hue Root CA 01  SHA-256 d8b89448b2af8e1676185ac07219ee9dcbc8f01c122a026a2a4b7b5cfe0328b8
