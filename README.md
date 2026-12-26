@@ -27,23 +27,24 @@ protocol.
 
 ## Install
 
-You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.StreamController),
-Git, Make and Go 1.26 or newer.
+You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.StreamController).
 
-1. Clone the repository into a folder that you will keep, because the plugin runs
-   from it:
+1. Download the archive for your computer from the
+   [latest release](https://github.com/cpanato/streamcontroller-hue/releases/latest):
+   `linux_amd64` for Intel and AMD, `linux_arm64` for ARM.
+2. Extract it into the plugins of StreamController:
 
    ```sh
-   git clone https://github.com/cpanato/streamcontroller-hue.git
-   cd streamcontroller-hue
-   make install
+   plugins=~/.var/app/com.core447.StreamController/data/plugins
+   mkdir -p "$plugins"
+   tar -xzf streamcontroller-hue_*_linux_amd64.tar.gz -C "$plugins"
    ```
 
-   This builds `bin/hue-deckd` and links the folder into the plugins of
-   StreamController.
-
-2. Quit StreamController from its tray icon and open it again. Closing the window
+3. Quit StreamController from its tray icon and open it again. Closing the window
    is not enough, because the app keeps running in the background.
+
+To check where an archive came from, run
+`gh attestation verify ARCHIVE --repo cpanato/streamcontroller-hue`.
 
 ### Pair the Bridge
 
@@ -61,13 +62,24 @@ Select a key or dial, add one of the **Philips Hue** actions and choose its targ
 
 ### Update
 
+Extract the new archive over the old one, then quit StreamController from its tray
+icon and open it again. The keys and the pairing are kept.
+
+### Install from source
+
+This needs Git, Make and Go 1.26 or newer. If you installed an archive, delete the
+folder `io_github_cpanato_Hue` from the plugins first.
+
 ```sh
-git pull
+git clone https://github.com/cpanato/streamcontroller-hue.git
+cd streamcontroller-hue
 make install
 ```
 
-Then quit StreamController from its tray icon and open it again. The keys and the
-pairing are kept.
+This builds `bin/hue-deckd` and links the clone into the plugins, so keep the
+folder. To update, run `git pull` and `make install`. To go back to an archive, run
+`make uninstall` before extracting it, because the archive would otherwise be
+extracted into your clone.
 
 ## Security
 
@@ -81,8 +93,8 @@ pairing are kept.
 ## Remove
 
 1. In the plugin settings, choose **Forget Bridge** to delete the key.
-2. Run `make uninstall`, then quit StreamController from its tray icon and open it
-   again. The trash button in the plugin settings also works. Both keep your clone.
+2. In the StreamController settings, choose the trash button next to **Philips
+   Hue**. If you installed from source, your clone is kept.
 3. Revoke the authorization named `streamcontroller_hue` in your Hue account.
    Forgetting the Bridge does not do this.
 
@@ -100,3 +112,13 @@ The Python tests and linter need [uv](https://docs.astral.sh/uv/).
 - `make smoke` runs the Python tests and then the plugin with the real
   StreamController classes inside the Flatpak, without a deck.
 - `make lint` runs golangci-lint and ruff. CI runs the tests and the linters.
+
+### Release
+
+1. Set `version` in `manifest.json` in a pull request and merge it.
+2. Tag that commit on `main` with the same version, such as `v0.1.0`, and push the
+   tag.
+
+The release workflow creates a draft, checks the uploaded archives and only then
+publishes it. Published releases are immutable: a mistake needs a new version. If
+the workflow fails, the draft stays unpublished.
