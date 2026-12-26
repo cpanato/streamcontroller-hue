@@ -28,6 +28,21 @@ protocol.
 ## Install
 
 You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.StreamController).
+The plugin is not in the official store, but the app can install it from this
+repository and keep it up to date:
+
+1. In StreamController, choose **Open Settings** in the menu and go to **Store**.
+2. Turn on **Custom Plugins**, choose **+** and enter:
+   - **Repository URL**: `https://github.com/cpanato/streamcontroller-hue`
+   - **Branch**: `store`
+3. Open the store of the app and install **Philips Hue**. The app shows a warning
+   for every plugin that was added this way.
+
+Then [pair the Bridge](#pair-the-bridge).
+
+### Install a release archive
+
+The archives of a release are signed and do not update themselves.
 
 1. Download the archive for your computer from the
    [latest release](https://github.com/cpanato/streamcontroller-hue/releases/latest):
@@ -47,7 +62,7 @@ To check that an archive was built by this repository, download its
 `.sigstore.json` file too and use [cosign](https://docs.sigstore.dev/cosign/):
 
 ```sh
-version=0.1.0
+version=0.1.1
 archive=streamcontroller-hue_${version}_linux_amd64.tar.gz
 cosign verify-blob "$archive" --bundle "$archive.sigstore.json" \
   --certificate-identity "https://github.com/cpanato/streamcontroller-hue/.github/workflows/release.yaml@refs/tags/v$version" \
@@ -74,13 +89,19 @@ Select a key or dial, add one of the **Philips Hue** actions and choose its targ
 
 ### Update
 
-Extract the new archive over the old one, then quit StreamController from its tray
-icon and open it again. The keys and the pairing are kept.
+If you installed from the app, new versions arrive when it starts, unless you
+turned off **Auto-update assets** in the **Store** settings.
+
+If you installed an archive, extract the new one over the old one, then quit
+StreamController from its tray icon and open it again.
+
+The keys and the pairing are kept in both cases.
 
 ### Install from source
 
-This needs Git, Make and Go 1.26 or newer. If you installed an archive, delete the
-folder `io_github_cpanato_Hue` from the plugins first.
+This needs Git, Make and Go 1.26 or newer. If the plugin is already installed,
+delete the folder `io_github_cpanato_Hue` from the plugins first. Also remove it
+from **Custom Plugins**, because the app cannot update a clone.
 
 ```sh
 git clone https://github.com/cpanato/streamcontroller-hue.git
@@ -138,6 +159,6 @@ publishes it. Published releases are immutable: a mistake needs a new version. I
 the workflow fails, the draft stays unpublished.
 
 After publishing, it also commits the same files to the `store` branch, with the
-binaries for both architectures. The StreamController store installs a commit of
-that branch, because it does not use releases. The summary of the workflow shows
-the commit to submit to the store. Pre-releases skip this step.
+binaries for both architectures. StreamController installs plugins from a branch or
+commit, not from releases, so everyone who added this repository to **Custom
+Plugins** gets the new version from there. Pre-releases skip this step.
