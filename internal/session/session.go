@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -35,8 +36,15 @@ type Target struct {
 	On       bool   `json:"on"`
 	Dimmable bool   `json:"dimmable"`
 	// Brightness is a percentage, kept by the Bridge while the target is off.
-	Brightness float64 `json:"brightness"`
-	Reachable  bool    `json:"reachable"`
+	Brightness     float64 `json:"brightness"`
+	HasTemperature bool    `json:"has_temperature"`
+	HasColor       bool    `json:"has_color"`
+	// Temperature is the white tone in kelvin, or 0 while the target shows a color.
+	Temperature int `json:"temperature"`
+	// Color is an sRGB color such as "#ff8800", or empty while the target is white.
+	// A group reports what its lights show, which may be both.
+	Color     string `json:"color"`
+	Reachable bool   `json:"reachable"`
 }
 
 // State is a consistent view of the Bridge. While disconnected, Targets holds
@@ -62,8 +70,8 @@ type Session struct {
 	last      *State
 	// queues holds, per target, a channel closed when its last command ends.
 	queues map[string]chan struct{}
-	// adjustments holds the brightness being dialed, per target.
-	adjustments map[string]*adjustment
+	// adjustments holds the values being dialed.
+	adjustments map[dialed]*adjustment
 }
 
 // New returns a session that reports every state change to publish. Calls to
@@ -77,7 +85,7 @@ func New(client *hue.Client, publish func(State)) *Session {
 		resources:  make(map[string]hue.Resource),
 		queues:     make(map[string]chan struct{}),
 
-		adjustments: make(map[string]*adjustment),
+		adjustments: make(map[dialed]*adjustment),
 	}
 }
 
@@ -129,7 +137,7 @@ func (s *Session) Start(ctx context.Context, cmd Command) func() error {
 		return s.adjust(ctx, cmd)
 	}
 	s.mu.Lock()
-	delete(s.adjustments, cmd.ID) // An explicit command replaces what was dialed.
+	s.dropAdjustmentsLocked(cmd.ID) // An explicit command replaces what was dialed.
 	s.mu.Unlock()
 	return s.enqueue(ctx, cmd)
 }
@@ -139,8 +147,9 @@ func (s *Session) enqueue(ctx context.Context, cmd Command) func() error {
 
 	s.mu.Lock()
 	connected, reason := s.connected, s.reason
+	cmd, unsupported := fit(cmd, s.resources[cmd.ID])
 	previous, mine := s.queues[cmd.ID], make(chan struct{})
-	if connected {
+	if connected && unsupported == nil {
 		s.queues[cmd.ID] = mine
 	}
 	s.mu.Unlock()
@@ -149,6 +158,9 @@ func (s *Session) enqueue(ctx context.Context, cmd Command) func() error {
 		defer cancel()
 		if !connected {
 			return hue.Errorf(cmp.Or(reason, hue.KindUnreachable), "bridge is not connected")
+		}
+		if unsupported != nil {
+			return unsupported
 		}
 		if previous != nil {
 			select {
@@ -168,7 +180,14 @@ func (s *Session) enqueue(ctx context.Context, cmd Command) func() error {
 		if err != nil || change == nil {
 			return err
 		}
-		s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{{ID: cmd.ID, Type: cmd.Type, On: &change.On, Dimming: change.Dimming}}})
+		result := hue.Resource{ID: cmd.ID, Type: cmd.Type, On: &change.On, Dimming: change.Dimming}
+		if cmd.Type == hue.TypeLight {
+			result.Color, result.ColorTemperature = change.Color, change.ColorTemperature
+			if change.Color != nil {
+				result.ColorTemperature = &hue.ColorTemperature{} // Not white anymore.
+			}
+		}
+		s.apply(hue.Event{Type: hue.EventUpdate, Resources: []hue.Resource{result}})
 		return nil
 	}
 }
@@ -203,7 +222,7 @@ func (s *Session) apply(event hue.Event) {
 	defer s.mu.Unlock()
 	for _, r := range event.Resources {
 		if r.On != nil && !r.On.On {
-			delete(s.adjustments, r.ID)
+			s.dropAdjustmentsLocked(r.ID)
 		}
 		known, ok := s.resources[r.ID]
 		switch {
@@ -225,8 +244,10 @@ func (s *Session) publishLocked() {
 	}
 	state := State{Connected: s.connected, Reason: s.reason, Targets: Targets(slices.Collect(maps.Values(s.resources)))}
 	for i, target := range state.Targets {
-		if a, ok := s.adjustments[target.ID]; ok {
-			state.Targets[i].Brightness = a.want
+		for _, property := range []Property{PropertyBrightness, PropertyTemperature, PropertyColor} {
+			if a, ok := s.adjustments[dialed{target.ID, property}]; ok {
+				a.show(&state.Targets[i])
+			}
 		}
 	}
 	if s.last != nil && reflect.DeepEqual(*s.last, state) {
@@ -234,6 +255,22 @@ func (s *Session) publishLocked() {
 	}
 	s.last = &state
 	s.publish(state)
+}
+
+// fit limits a temperature to what a light supports. It fails if the target has
+// no such control, because the Bridge may accept the command and ignore it.
+func fit(cmd Command, target hue.Resource) (Command, error) {
+	if target.ID == "" {
+		return cmd, nil // The Bridge answers for unknown targets.
+	}
+	switch {
+	case cmd.Operation == Temperature && target.ColorTemperature != nil:
+		low, high := target.ColorTemperature.Range()
+		cmd.Temperature = min(max(cmd.Temperature, 1e6/float64(high)), 1e6/float64(low))
+	case cmd.Operation == Temperature, cmd.Operation == Color && target.Color == nil:
+		return cmd, hue.Errorf(hue.KindInvalid, "%s %s does not support %s", cmd.Type, cmd.ID, cmd.Operation)
+	}
+	return cmd, nil
 }
 
 // Targets derives what the user can control from an inventory, sorted by type
@@ -264,6 +301,7 @@ func Targets(resources []hue.Resource) []Target {
 			continue
 		}
 		target := Target{Type: r.Type, ID: r.ID, Name: name(r), On: r.On.On, Dimmable: r.Dimming != nil, Brightness: brightness(r), Reachable: true}
+		target.describe(r, []hue.Resource{r})
 		if r.Metadata != nil && r.Metadata.Archetype == hue.ArchetypePlug {
 			target.Kind = hue.ArchetypePlug
 		}
@@ -289,14 +327,16 @@ func Targets(resources []hue.Resource) []Target {
 				if group.Type != hue.TypeGroupedLight || group.On == nil {
 					continue
 				}
-				out = append(out, Target{
+				target := Target{
 					Type: group.Type, ID: group.ID, Name: name(r), Kind: r.Type,
 					On: group.On.On, Dimmable: group.Dimming != nil, Brightness: brightness(group),
 					Reachable: slices.ContainsFunc(r.Children, func(child hue.Ref) bool {
 						_, ok := reachable[child.ID]
 						return ok
 					}),
-				})
+				}
+				target.describe(group, lightsOf(r, resources))
+				out = append(out, target)
 			}
 		case hue.TypeScene:
 			target := Target{Type: r.Type, ID: r.ID, Name: name(r), Reachable: true}
@@ -315,6 +355,64 @@ func Targets(resources []hue.Resource) []Target {
 			cmp.Compare(a.Name, b.Name), cmp.Compare(a.Area, b.Area), cmp.Compare(a.ID, b.ID))
 	})
 	return out
+}
+
+// lightsOf returns the lights of a room or zone, sorted by ID.
+func lightsOf(area hue.Resource, resources []hue.Resource) []hue.Resource {
+	children := make(map[string]struct{}, len(area.Children))
+	for _, child := range area.Children {
+		children[child.ID] = struct{}{}
+	}
+	var out []hue.Resource
+	for _, r := range resources {
+		if r.Type != hue.TypeLight {
+			continue
+		}
+		_, listed := children[r.ID]
+		if !listed && r.Owner != nil {
+			_, listed = children[r.Owner.ID]
+		}
+		if listed {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b hue.Resource) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// describe fills in what the target can show, and what its lights are showing.
+func (t *Target) describe(r hue.Resource, lights []hue.Resource) {
+	t.HasTemperature, t.HasColor = r.ColorTemperature != nil, r.Color != nil
+	mirek, xy := appearance(lights)
+	if mirek > 0 {
+		t.Temperature = int(math.Round(1e6 / mirek))
+	}
+	if xy != nil {
+		t.Color = xy.Hex()
+	}
+}
+
+// appearance returns the mean white tone and the first color among lights, using
+// those that are on if there are any.
+func appearance(lights []hue.Resource) (mirek float64, xy *hue.XY) {
+	isOn := func(r hue.Resource) bool { return r.On != nil && r.On.On }
+	anyOn := slices.ContainsFunc(lights, isOn)
+	sum, count := 0, 0
+	for _, r := range lights {
+		if anyOn && !isOn(r) {
+			continue
+		}
+		if r.ColorTemperature != nil && r.ColorTemperature.Mirek != nil && *r.ColorTemperature.Mirek > 0 {
+			sum += *r.ColorTemperature.Mirek
+			count++
+		} else if xy == nil && r.Color != nil {
+			xy = r.Color.XY
+		}
+	}
+	if count > 0 {
+		mirek = float64(sum) / float64(count)
+	}
+	return mirek, xy
 }
 
 func brightness(r hue.Resource) float64 {

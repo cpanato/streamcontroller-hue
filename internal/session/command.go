@@ -19,9 +19,28 @@ const (
 	TurnOn     Operation = "on"
 	TurnOff    Operation = "off"
 	Brightness Operation = "brightness"
-	Recall     Operation = "recall"
-	// Adjust changes the brightness by Delta. Only a Session supports it.
+	// Temperature and Color also turn the target on.
+	Temperature Operation = "temperature"
+	Color       Operation = "color"
+	Recall      Operation = "recall"
+	// Adjust changes Property by Delta. Only a Session supports it.
 	Adjust Operation = "adjust"
+)
+
+// Property is what the Adjust operation changes.
+type Property string
+
+// Properties. A higher temperature is cooler, and colors go around the wheel.
+const (
+	PropertyBrightness  Property = "brightness"
+	PropertyTemperature Property = "temperature"
+	PropertyColor       Property = "color"
+)
+
+// Limits of the Temperature operation in kelvin.
+const (
+	minKelvin = 1e6 / hue.MaxMirek
+	maxKelvin = 1e6 / hue.MinMirek
 )
 
 // Command changes one target.
@@ -31,17 +50,26 @@ type Command struct {
 	ID        string    `json:"id"`
 	// Brightness is a percentage from 1 to 100, for the Brightness operation.
 	Brightness float64 `json:"brightness,omitempty"`
-	// Delta is a number of percentage points, for the Adjust operation.
+	// Temperature is in kelvin, for the Temperature operation.
+	Temperature float64 `json:"temperature,omitempty"`
+	// Color is an sRGB color such as "#ff8800", for the Color operation.
+	Color string `json:"color,omitempty"`
+	// Property is what Adjust changes, by default the brightness.
+	Property Property `json:"property,omitempty"`
+	// Delta is a percentage of the range of Property, for the Adjust operation.
 	Delta float64 `json:"delta,omitempty"`
 }
 
 func (c Command) validate() error {
-	valid := false
+	valid, lights := false, c.Type == hue.TypeLight || c.Type == hue.TypeGroupedLight
 	switch c.Operation {
-	case Toggle, TurnOn, TurnOff:
-		valid = c.Type == hue.TypeLight || c.Type == hue.TypeGroupedLight
+	case Toggle, TurnOn, TurnOff, Color:
+		valid = lights
 	case Brightness:
-		valid = (c.Type == hue.TypeLight || c.Type == hue.TypeGroupedLight) && c.Brightness >= 1 && c.Brightness <= 100
+		valid = lights && c.Brightness >= 1 && c.Brightness <= 100
+	case Temperature:
+		// The rounding of a conversion from mirek may exceed the limits.
+		valid = lights && c.Temperature >= minKelvin-1 && c.Temperature <= maxKelvin+1
 	case Recall:
 		valid = c.Type == hue.TypeScene
 	}
@@ -75,6 +103,14 @@ func Execute(ctx context.Context, client *hue.Client, cmd Command) (*hue.Change,
 		change.On.On = !current.On.On
 	case Brightness:
 		change.Dimming = &hue.Dimming{Brightness: cmd.Brightness}
+	case Temperature:
+		change.ColorTemperature = &hue.ColorTemperature{Mirek: new(int(math.Round(1e6 / cmd.Temperature)))}
+	case Color:
+		xy, err := hue.ParseColor(cmd.Color)
+		if err != nil {
+			return nil, err
+		}
+		change.Color = &hue.Color{XY: &xy}
 	}
 
 	err := client.Set(ctx, cmd.Type, cmd.ID, change)
@@ -98,6 +134,19 @@ func matches(r hue.Resource, change hue.Change) bool {
 	if r.On == nil || *r.On != change.On {
 		return false
 	}
-	// The Bridge rounds brightness to the steps of the lamp.
-	return change.Dimming == nil || r.Dimming != nil && math.Abs(r.Dimming.Brightness-change.Dimming.Brightness) <= 1
+	// The Bridge rounds values to what the lamp can show. Groups do not report
+	// colors, so their outcome stays unknown.
+	switch {
+	case change.Dimming != nil:
+		return r.Dimming != nil && math.Abs(r.Dimming.Brightness-change.Dimming.Brightness) <= 1
+	case change.ColorTemperature != nil:
+		got := r.ColorTemperature
+		return got != nil && got.Mirek != nil && max(*got.Mirek-*change.ColorTemperature.Mirek, *change.ColorTemperature.Mirek-*got.Mirek) <= 1
+	case change.Color != nil:
+		if r.Color == nil || r.Color.XY == nil {
+			return false
+		}
+		return math.Hypot(r.Color.XY.X-change.Color.XY.X, r.Color.XY.Y-change.Color.XY.Y) <= 0.02
+	}
+	return true
 }

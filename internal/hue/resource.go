@@ -66,6 +66,9 @@ type Resource struct {
 	Group   *Ref     `json:"group,omitempty"`
 	On      *On      `json:"on,omitempty"`
 	Dimming *Dimming `json:"dimming,omitempty"`
+	// Color and ColorTemperature are absent if the lights do not support them.
+	Color            *Color            `json:"color,omitempty"`
+	ColorTemperature *ColorTemperature `json:"color_temperature,omitempty"`
 	// Status is the connectivity of a zigbee_connectivity resource.
 	Status Status `json:"status,omitempty"`
 }
@@ -89,6 +92,16 @@ func (r Resource) Merge(update Resource) Resource {
 	}
 	if update.Dimming != nil {
 		r.Dimming = update.Dimming
+	}
+	if update.Color != nil && update.Color.XY != nil {
+		r.Color = update.Color
+	}
+	if update.ColorTemperature != nil {
+		merged := *update.ColorTemperature
+		if merged.Schema == nil && r.ColorTemperature != nil {
+			merged.Schema = r.ColorTemperature.Schema
+		}
+		r.ColorTemperature = &merged
 	}
 	if update.On != nil {
 		r.On = update.On

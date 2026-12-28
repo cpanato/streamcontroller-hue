@@ -24,7 +24,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 import globals as gl
-from gi.repository import Adw, GLib
+from gi.repository import Adw, Gdk, GLib
 
 gl.DATA_PATH, gl.PLUGIN_DIR = data, f"{data}/plugins"
 Adw.init()
@@ -109,7 +109,11 @@ try:
             deck_controller=deck, page=deck, state=0, input_ident=input_ident or Input.Key("0x0")
         )
 
-        def set_media(media_path, **_):
+        def set_media(media_path=None, image=None, **_):
+            if image is not None:
+                assert image.size == (288, 288), image.size
+                drawn.append(image)
+                return
             assert os.path.basename(media_path) in ICONS, media_path
             drawn.append(os.path.basename(media_path))
 
@@ -128,7 +132,7 @@ try:
     action.on_update()
     wait("unconfigured key", lambda: drawn[-1:] == ["light-unavailable.png"])
 
-    row, operation, brightness = action.get_config_rows()
+    row, operation, brightness, temperature, color = action.get_config_rows()
     assert deck.settings == {}, "opening the settings changed them"
     row.set_selected(action._row_ids.index(DESK))
     assert deck.settings == {"schema": 1, "operation": "toggle", "type": "light", "target": DESK}
@@ -144,14 +148,34 @@ try:
     action.on_key_down()
     wait("fixed brightness", lambda: drawn[-1] == "light-on.png")
     assert writes()[-1] == f"{DESK}=true@40"
+    operation.set_selected(4)
+    assert temperature.get_visible() and not brightness.get_visible() and not color.get_visible()
+    temperature.set_value(4000)
+    action.on_key_down()
+    wait("fixed temperature", lambda: writes()[-1] == f"{DESK}=true~250")
+    operation.set_selected(5)
+    assert color.get_visible() and not temperature.get_visible()
+    chosen = Gdk.RGBA()
+    chosen.parse("#0000ff")
+    color.get_activatable_widget().set_rgba(chosen)
+    assert deck.settings["color"] == "#0000ff", deck.settings
+    action.on_key_down()
+    wait("fixed color", lambda: writes()[-1] == f"{DESK}=true#0.15,0.06")
+    assert drawn[-1].getpixel((2, 2))[2] > 200, "the key does not show its color"
+    bridge("off")
+    wait("color key of a light that is off", lambda: drawn[-1].getpixel((2, 2)) == (52, 58, 70))
     row.set_selected(action._row_ids.index(SHELF))
-    assert row.get_subtitle() == plugin.locale_manager.get("light.not_dimmable")
+    for index, control in ((3, "brightness"), (4, "temperature"), (5, "color")):
+        operation.set_selected(index)
+        assert row.get_subtitle() == plugin.locale_manager.get(f"light.no_{control}")
+    operation.set_selected(0)
     wait("plug icon", lambda: drawn[-1].startswith("plug-"))
     row.set_selected(action._row_ids.index(OFFICE))
     operation.set_selected(2)
     action.on_key_down()
     wait("room off", lambda: writes()[-1] == f"{OFFICE}=false" and drawn[-1] == "group-off.png")
     expected = {"schema": 1, "operation": "off", "type": "grouped_light", "target": OFFICE, "brightness": 40}
+    expected |= {"temperature": 4000, "color": "#0000ff"}
     assert deck.settings == expected, deck.settings
 
     scene_deck, scene, scene_drawn, _ = add("Scene")
@@ -174,7 +198,7 @@ try:
     dial.set_bottom_label = labels.append
     dial.on_ready_called = True
     dial.on_ready()
-    wait("dial of a light that is off", lambda: dial_drawn[-1:] == ["light-on.png"] or labels[-1:] == [""])
+    wait("dial drawn", lambda: dial_drawn and labels)
     bridge("off")
     wait("dial shows no brightness while off", lambda: labels[-1] == "")
     for _ in range(4):
@@ -187,6 +211,15 @@ try:
     wait("dial lowers the brightness", lambda: writes()[-1] == f"{DESK}=true@10")
     dial.event_callback(Input.Dial.Events.DOWN)
     wait("dial press toggles", lambda: writes()[-1] == f"{DESK}=false" and labels[-1] == "")
+    bridge("on")
+    dial_rows[-2].set_selected(1)
+    wait("dial shows the temperature", lambda: labels[-1].endswith("K") or labels[-1] == "")
+    dial.event_callback(Input.Dial.Events.TURN_CCW)
+    wait("dial makes the light warmer", lambda: "~" in writes()[-1] and labels[-1].endswith("K"))
+    dial_rows[-2].set_selected(2)
+    dial.event_callback(Input.Dial.Events.TURN_CW)
+    wait("dial changes the color", lambda: "#" in writes()[-1] and labels[-1] == "")
+    wait("dial shows the color", lambda: not isinstance(dial_drawn[-1], str))
     assert not dial_errors
     dial_deck.actions = []
 

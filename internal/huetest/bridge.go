@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -51,18 +52,22 @@ func New() *Bridge {
 	shelf := light(ShelfLight, "Lamp", shelfDevice)
 	delete(shelf, "dimming")
 	shelf["metadata"] = object{"name": "Lamp", "archetype": "plug"}
+	// DeskLight supports colors, but not the warmest whites.
+	desk := light(DeskLight, "Lamp", deskDevice)
+	desk["color"] = object{"xy": object{"x": 0.4585, "y": 0.4103}, "gamut_type": "C"}
+	desk["color_temperature"] = object{"mirek": 366, "mirek_valid": true, "mirek_schema": object{"mirek_minimum": 153, "mirek_maximum": 454}}
 	b := &Bridge{
 		fail:    make(map[string][]int),
 		streams: make(map[chan string]struct{}),
 		resources: []object{
-			light(DeskLight, "Lamp", deskDevice),
+			desk,
 			shelf,
 			{"id": connectivity, "type": "zigbee_connectivity", "owner": ref(deskDevice, "device"), "status": "connected"},
 			{"id": office, "type": "room", "metadata": object{"name": "Office"}, "children": []object{ref(deskDevice, "device")}, "services": []object{ref(OfficeGroup, "grouped_light")}},
 			{"id": "cccccccc-2222-4222-8222-222222222222", "type": "room", "metadata": object{"name": "Bedroom"}, "children": []object{ref(shelfDevice, "device")}},
 			{"id": "cccccccc-3333-4333-8333-333333333333", "type": "zone", "metadata": object{"name": "All"}, "children": []object{ref(DeskLight, "light"), ref(ShelfLight, "light")}, "services": []object{ref(AllGroup, "grouped_light")}},
-			{"id": OfficeGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}},
-			{"id": AllGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}},
+			{"id": OfficeGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}, "color": object{}, "color_temperature": object{}},
+			{"id": AllGroup, "type": "grouped_light", "on": object{"on": false}, "dimming": object{"brightness": 50.0}, "color": object{}, "color_temperature": object{}},
 			// Real scenes have an object as status.
 			{"id": OfficeScene, "type": "scene", "metadata": object{"name": "Focus"}, "group": ref(office, "room"), "status": object{"active": "inactive"}},
 			// An unknown type that reuses a known field with another shape.
@@ -124,7 +129,8 @@ func (b *Bridge) DelayWrites(d time.Duration) {
 	b.delay = d
 }
 
-// Writes returns the accepted writes as "id=state", with "@brightness" if set.
+// Writes returns the accepted writes as "id=state", followed by "@brightness",
+// "~mirek" or "#x,y" if set.
 func (b *Bridge) Writes() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -200,9 +206,33 @@ func (b *Bridge) setOn(id string, on bool) {
 			b.emit("update", object{"id": id, "type": rtype, "on": object{"on": on}})
 		}
 	}
-	members := map[string][]string{OfficeGroup: {DeskLight}, AllGroup: {DeskLight, ShelfLight}}
 	for _, member := range members[id] {
 		b.setOn(member, on)
+	}
+}
+
+var members = map[string][]string{OfficeGroup: {DeskLight}, AllGroup: {DeskLight, ShelfLight}}
+
+// paint sets the color or the temperature of a light, or of the lights of a group.
+// Like the real Bridge, it does not report them for the group.
+func (b *Bridge) paint(id string, color, temperature object) {
+	for _, member := range append([]string{id}, members[id]...) {
+		r := b.find("light", member)
+		if r == nil || r["color"] == nil {
+			continue
+		}
+		update := object{"id": member, "type": "light", "color_temperature": object{"mirek": nil, "mirek_valid": false}}
+		if color != nil {
+			update["color"] = color
+			r["color"] = color
+		} else {
+			update["color_temperature"] = temperature
+		}
+		schema := r["color_temperature"].(object)["mirek_schema"]
+		merged := object{"mirek_schema": schema}
+		maps.Copy(merged, update["color_temperature"].(object))
+		r["color_temperature"] = merged
+		b.emit("update", update)
 	}
 }
 
@@ -280,6 +310,15 @@ func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
 		Dimming *struct {
 			Brightness float64 `json:"brightness"`
 		} `json:"dimming"`
+		Color *struct {
+			XY struct {
+				X float64 `json:"x"`
+				Y float64 `json:"y"`
+			} `json:"xy"`
+		} `json:"color"`
+		ColorTemperature *struct {
+			Mirek int `json:"mirek"`
+		} `json:"color_temperature"`
 		Recall *struct {
 			Action string `json:"action"`
 		} `json:"recall"`
@@ -305,6 +344,14 @@ func (b *Bridge) put(w http.ResponseWriter, r *http.Request) {
 			write += fmt.Sprintf("@%g", body.Dimming.Brightness)
 			target["dimming"] = object{"brightness": body.Dimming.Brightness}
 			b.emit("update", object{"id": id, "type": target["type"], "dimming": target["dimming"]})
+		}
+		if body.ColorTemperature != nil {
+			write += fmt.Sprintf("~%d", body.ColorTemperature.Mirek)
+			b.paint(id, nil, object{"mirek": body.ColorTemperature.Mirek, "mirek_valid": true})
+		}
+		if body.Color != nil {
+			write += fmt.Sprintf("#%g,%g", body.Color.XY.X, body.Color.XY.Y)
+			b.paint(id, object{"xy": object{"x": body.Color.XY.X, "y": body.Color.XY.Y}}, nil)
 		}
 		b.setOn(id, body.On.On)
 	}

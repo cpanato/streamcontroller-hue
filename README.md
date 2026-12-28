@@ -3,12 +3,12 @@
 Controls Philips Hue from a Stream Deck on Linux, over the local network. It needs
 StreamController 1.5 and a Hue Bridge with API v2.
 
-- **Light, room or zone** toggles, turns on, turns off or sets a fixed brightness.
+- **Light, room or zone** toggles, turns on, turns off, or sets a fixed brightness,
+  temperature or color. A key that sets a color shows it, also while the light is off.
   The key shows whether the target is on, off or unavailable, and follows changes
   made in the Hue app. A room or zone counts as on while any of its lights is on.
-  On a Stream Deck +, turning a dial changes the brightness and pressing it runs
-  the chosen operation. Turning down stops at 1%, and turning up lights a target
-  that was off.
+  On a Stream Deck +, turning a dial changes the brightness, the temperature or the
+  color, and pressing it runs the chosen operation.
 - **Scene** activates a scene and confirms it for a second. It does not show
   whether the scene is still active, because any later change replaces it.
 
@@ -16,6 +16,11 @@ Toggling a room that has only some lights on turns all of them off. Pressing it
 again turns all of them on, so the earlier mix is lost. Smart plugs count as
 lights, also within a room or zone, and turning one off cuts the power of whatever
 is connected to it.
+
+Turning the brightness down stops at 1%, and turning it up lights a target that was
+off. A dial does not change the temperature or color of a target that is off.
+Clockwise, whites get cooler and colors go around the color wheel at full
+saturation. A room or zone starts from what its lights show.
 
 ## How it works
 

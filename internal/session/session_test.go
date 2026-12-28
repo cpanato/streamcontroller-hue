@@ -96,7 +96,7 @@ func TestPartialUpdateKeepsOtherFields(t *testing.T) {
 
 	states := h.seen()
 	got, _ := find(states[len(states)-1], huetest.DeskLight)
-	if want := (Target{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", On: true, Dimmable: true, Brightness: 50, Reachable: true}); got != want {
+	if want := (Target{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", On: true, Dimmable: true, Brightness: 50, HasTemperature: true, HasColor: true, Temperature: 2732, Reachable: true}); got != want {
 		t.Errorf("light: got = %+v, want = %+v", got, want)
 	}
 	// Same name, different target.
@@ -300,10 +300,10 @@ func TestTargets(t *testing.T) {
 	h := start(t)
 	states := h.seen()
 	want := []Target{
-		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Brightness: 50, Reachable: true},
-		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Brightness: 50, Reachable: true},
+		{Type: hue.TypeGroupedLight, ID: huetest.AllGroup, Name: "All", Kind: hue.TypeZone, Dimmable: true, Brightness: 50, HasTemperature: true, HasColor: true, Temperature: 2732, Reachable: true},
+		{Type: hue.TypeGroupedLight, ID: huetest.OfficeGroup, Name: "Office", Kind: hue.TypeRoom, Dimmable: true, Brightness: 50, HasTemperature: true, HasColor: true, Temperature: 2732, Reachable: true},
 		{Type: hue.TypeLight, ID: huetest.ShelfLight, Name: "Lamp", Area: "Bedroom", Kind: hue.ArchetypePlug, Reachable: true},
-		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Brightness: 50, Reachable: true},
+		{Type: hue.TypeLight, ID: huetest.DeskLight, Name: "Lamp", Area: "Office", Dimmable: true, Brightness: 50, HasTemperature: true, HasColor: true, Temperature: 2732, Reachable: true},
 		{Type: hue.TypeScene, ID: huetest.OfficeScene, Name: "Focus", Area: "Office", Kind: hue.TypeRoom, Reachable: true},
 	}
 	if got := states[len(states)-1].Targets; !slices.Equal(got, want) {

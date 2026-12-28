@@ -9,7 +9,7 @@ from concurrent.futures import Future
 
 from loguru import logger as log
 
-PROTOCOL = 4
+PROTOCOL = 5
 MAX_BACKOFF = 30.0
 ARCHITECTURES = {"x86_64": "amd64", "aarch64": "arm64"}
 
