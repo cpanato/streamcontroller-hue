@@ -3,12 +3,12 @@
 Controls Philips Hue from a Stream Deck on Linux, over the local network. It needs
 StreamController 1.5 and a Hue Bridge with API v2.
 
-- **Light, room or zone** toggles, turns on, turns off or sets a fixed brightness.
+- **Light, room or zone** toggles, turns on, turns off, or sets a fixed brightness,
+  temperature or color. A key that sets a color shows it, also while the light is off.
   The key shows whether the target is on, off or unavailable, and follows changes
   made in the Hue app. A room or zone counts as on while any of its lights is on.
-  On a Stream Deck +, turning a dial changes the brightness and pressing it runs
-  the chosen operation. Turning down stops at 1%, and turning up lights a target
-  that was off.
+  On a Stream Deck +, turning a dial changes the brightness, the temperature or the
+  color, and pressing it runs the chosen operation.
 - **Scene** activates a scene and confirms it for a second. It does not show
   whether the scene is still active, because any later change replaces it.
 
@@ -16,6 +16,11 @@ Toggling a room that has only some lights on turns all of them off. Pressing it
 again turns all of them on, so the earlier mix is lost. Smart plugs count as
 lights, also within a room or zone, and turning one off cuts the power of whatever
 is connected to it.
+
+Turning the brightness down stops at 1%, and turning it up lights a target that was
+off. A dial does not change the temperature or color of a target that is off.
+Clockwise, whites get cooler and colors go around the color wheel at full
+saturation. A room or zone starts from what its lights show.
 
 ## How it works
 
@@ -28,6 +33,21 @@ protocol.
 ## Install
 
 You need the [StreamController Flatpak](https://flathub.org/apps/com.core447.StreamController).
+The plugin is not in the official store, but the app can install it from this
+repository and keep it up to date:
+
+1. In StreamController, choose **Open Settings** in the menu and go to **Store**.
+2. Turn on **Custom Plugins**, choose **+** and enter:
+   - **Repository URL**: `https://github.com/cpanato/streamcontroller-hue`
+   - **Branch**: `store`
+3. Open the store of the app and install **Philips Hue**. The app shows a warning
+   for every plugin that was added this way.
+
+Then [pair the Bridge](#pair-the-bridge).
+
+### Install a release archive
+
+The archives of a release are signed and do not update themselves.
 
 1. Download the archive for your computer from the
    [latest release](https://github.com/cpanato/streamcontroller-hue/releases/latest):
@@ -47,7 +67,7 @@ To check that an archive was built by this repository, download its
 `.sigstore.json` file too and use [cosign](https://docs.sigstore.dev/cosign/):
 
 ```sh
-version=0.1.0
+version=0.1.1
 archive=streamcontroller-hue_${version}_linux_amd64.tar.gz
 cosign verify-blob "$archive" --bundle "$archive.sigstore.json" \
   --certificate-identity "https://github.com/cpanato/streamcontroller-hue/.github/workflows/release.yaml@refs/tags/v$version" \
@@ -74,13 +94,19 @@ Select a key or dial, add one of the **Philips Hue** actions and choose its targ
 
 ### Update
 
-Extract the new archive over the old one, then quit StreamController from its tray
-icon and open it again. The keys and the pairing are kept.
+If you installed from the app, new versions arrive when it starts, unless you
+turned off **Auto-update assets** in the **Store** settings.
+
+If you installed an archive, extract the new one over the old one, then quit
+StreamController from its tray icon and open it again.
+
+The keys and the pairing are kept in both cases.
 
 ### Install from source
 
-This needs Git, Make and Go 1.26 or newer. If you installed an archive, delete the
-folder `io_github_cpanato_Hue` from the plugins first.
+This needs Git, Make and Go 1.26 or newer. If the plugin is already installed,
+delete the folder `io_github_cpanato_Hue` from the plugins first. Also remove it
+from **Custom Plugins**, because the app cannot update a clone.
 
 ```sh
 git clone https://github.com/cpanato/streamcontroller-hue.git
@@ -138,6 +164,6 @@ publishes it. Published releases are immutable: a mistake needs a new version. I
 the workflow fails, the draft stays unpublished.
 
 After publishing, it also commits the same files to the `store` branch, with the
-binaries for both architectures. The StreamController store installs a commit of
-that branch, because it does not use releases. The summary of the workflow shows
-the commit to submit to the store. Pre-releases skip this step.
+binaries for both architectures. StreamController installs plugins from a branch or
+commit, not from releases, so everyone who added this repository to **Custom
+Plugins** gets the new version from there. Pre-releases skip this step.

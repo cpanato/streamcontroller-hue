@@ -49,6 +49,12 @@ def icon(name: str, style: str) -> str:
 </svg>"""
 
 
+def mask(name: str) -> str:
+    """Draws only the glyph, for the keys that huedeck/tint.py colors."""
+    shape = glyph(name, "#ffffff", (SIZE / 2, SIZE * 0.44), SIZE * 0.68)
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}">{shape}</svg>'
+
+
 def render(svg: str, path: Path, size: int = SIZE) -> None:
     subprocess.run(["rsvg-convert", "-w", str(size), "-o", path], input=svg.encode(), check=True)
 
@@ -57,6 +63,7 @@ def main() -> None:
     for kind in ("light", "plug", "group"):
         render(icon(f"{kind}-fill", "on"), ASSETS / f"{kind}-on.png")
         render(icon(kind, "off"), ASSETS / f"{kind}-off.png")
+        render(mask(f"{kind}-fill"), ASSETS / f"{kind}-glyph.png")
         render(icon(kind, "unavailable"), ASSETS / f"{kind}-unavailable.png")
     render(icon("scene-fill", "ready"), ASSETS / "scene.png")
     render(icon("done", "done"), ASSETS / "scene-done.png")
